@@ -1,0 +1,23 @@
+Crealika Desktop Voice
+Copyright 2026 Crealika
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+public/engines/misaki/ is a JavaScript port of misaki (https://github.com/hexgrad/misaki),
+Copyright hexgrad, licensed under the Apache License, Version 2.0. Its tokenizer follows
+spaCy (https://github.com/explosion/spaCy), Copyright Explosion AI, MIT License.
+
+voices/higgs/ holds reference recordings synthesized with Qwen3-TTS 1.7B CustomVoice
+(Apache-2.0) for this service.
+
+vendor/crealika-ui-core/ is a copy of Crealika UI core with its own LICENSE,
+NOTICE and TRADEMARKS.md. It includes the Onest font, Copyright 2021 The Onest
+Project Authors, licensed under the SIL Open Font License, Version 1.1
+(see vendor/crealika-ui-core/fonts/OFL.txt).
+
+The Crealika name and the logo files in vendor/crealika-ui-core/brand/ are not
+licensed under the Apache License. See TRADEMARKS.md.
+
+The speech and transcription models and ONNX Runtime are not part of this
+repository. The service downloads them on request; each keeps its own license
+(see README.md). Higgs Audio v3 is licensed for research and non-commercial use only.

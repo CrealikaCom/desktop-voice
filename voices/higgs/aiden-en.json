@@ -1,0 +1,7 @@
+{
+  "name": "Aiden",
+  "gender": "male",
+  "language": "en",
+  "text": "Good evening. Tonight I will tell you a short story about an old lighthouse on the shore of a cold sea, where a bright light burned every night.",
+  "source": "Qwen3-TTS 1.7B CustomVoice, voice aiden"
+}

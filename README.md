@@ -1,0 +1,152 @@
+# Crealika Desktop Voice
+
+Read texts aloud and transcribe recordings on your own computer, as a Crealika Desktop service.
+Paste or open a text, pick a model, a voice, the speed and the pitch, and get one WAV file with all
+sentences joined. Everything you read aloud is kept in History and in `<home>/output/voice`; signed in
+with Crealika ID, you can send a result to your Crealika media library. The Transcription tab turns an
+audio or video file (or a result from History) into text and subtitles with Whisper.
+
+## Models
+
+| Model | Languages | Voices | Runs on | Size |
+| --- | --- | --- | --- | --- |
+| [Silero](https://github.com/snakers4/silero-models) v5 CIS base, with Silero Stress | Russian | 29 | this window, or the graphics card | 108 MB, included |
+| [faster-kokoro](https://github.com/akinvox/faster-kokoro): [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) with a distilled mel head and the [Vocos](https://github.com/gemelo-ai/vocos) vocoder | English | 28 American and British | this window, or the backend | about 200 MB, included |
+| [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), Q8_0 GGUF | 10 languages | 9 built-in | the shared audio.cpp engine | 2.8 GB, optional |
+| [Higgs Audio v3 TTS 4B](https://huggingface.co/bosonai/higgs-tts-3-4b), Q8_0 GGUF | Russian, English and more | 4 (see below) | the shared audio.cpp engine | 5.1 GB, optional |
+| [Whisper](https://github.com/openai/whisper) Base and Large v3 Turbo, ggml | many | — | the shared whisper.cpp engine | 82 MB / 574 MB, optional |
+
+Silero, Kokoro and Whisper are MIT or Apache-2.0, Qwen3-TTS is Apache-2.0. **Higgs Audio v3 is under
+the Boson Higgs TTS 3 Research and Non-Commercial License**: the page says so next to it.
+
+None of the models are in this repository. `models.json` pins every file by URL, size and SHA-256:
+
+- the Silero and Kokoro sets are the ones Crealika Voice uses (silero-tts-js with its libraries, the
+  faster-kokoro ONNX models, voice vectors and the misaki G2P data); they download on the first start;
+- the GGUF models come from [audio-cpp/audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf)
+  and the Whisper models from [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), at
+  fixed revisions; they download from the Models tab.
+
+Files go to the shared `<home>/models/` (`silero/`, `kokoro/`, `audio/`, `whisper/`), so the engines and
+other services see them. A download resumes where it stopped; a file is used only after its SHA-256
+matched, and the check is remembered in `<home>/data/voice/models-verified.json` with the file's size
+and time, so files are not hashed again on every start.
+
+### Where speech is made
+
+- **Without a separate graphics card** Silero and Kokoro run in the service window: ONNX Runtime Web on
+  WASM in a Web Worker, up to 8 threads (the page is cross-origin isolated). Kokoro uses its 8-bit model
+  there. The page sends each sentence to the backend as a WAV file.
+- **With a graphics card** (NVIDIA, AMD with 4 GB or more of its own memory, Intel Arc; on the Models tab
+  this can be set by hand) they run on the backend through
+  [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node): Silero on the graphics card
+  (WebGPU), Kokoro in full precision. The runtime (115 MB) and the full-precision Kokoro model (384 MB)
+  download only on such computers. The service has no npm dependencies, so the runtime is fetched like a
+  model: the npm packages, pinned by SHA-256, are unpacked into `<home>/data/voice/runtime/`.
+- **Qwen3-TTS and Higgs** always run on the backend, on the shared audio.cpp engine, one engine instance
+  per model file.
+
+### Text, stress, speed and pitch
+
+Text is split into paragraphs (blocks between empty lines) and sentences of at most 300 characters. The
+full file has 0.15 s between sentences and 0.7 s between paragraphs.
+
+- Silero gets its numbers written out and stress marks on every word (Silero Stress).
+- Kokoro gets phonemes from a JavaScript port of misaki, with the voice's accent.
+- For Russian text Higgs gets a stress mark (U+0301) only on homographs, chosen by Silero Stress in
+  context. Qwen3-TTS gets the right homograph form and the letter yo from the same step, but without the
+  marks: it reads words with stress marks wrongly. The language hint of Qwen3-TTS is detected per
+  sentence.
+
+Speed (×0.5 to ×2) is native for Silero and Kokoro. Pitch (−6 to +6 semitones), and speed for Qwen3-TTS
+and Higgs, are applied afterwards (`public/audio/dsp.js`: WSOLA time stretching and windowed-sinc
+resampling), so every model gets the same controls.
+
+### Voices
+
+Qwen3-TTS has nine built-in voices. Higgs has no built-in voices: it needs a reference recording with
+its transcript. The four in `voices/higgs/` were synthesized once with Qwen3-TTS CustomVoice voices
+(Vivian and Ryan reading Russian, Serena and Aiden reading English), so they carry no third-party
+recordings. The Voices tab, for voices of your own, is coming.
+
+### Transcription
+
+The page decodes the file itself (any format the system can play), converts it to 16 kHz mono WAV and
+sends it to the backend, which runs whisper.cpp with the chosen model. The text can be copied, saved as
+TXT or SRT subtitles, or read aloud.
+
+## How it works
+
+```
+window (page) ── Web Workers: Silero, Kokoro (ONNX Runtime Web), speed and pitch
+   │ /api/...
+backend (server.js) ── onnxruntime-node: Silero, Kokoro
+   ├─ host API: session, preferences, engines (audio.cpp, whisper.cpp)
+   ├─ <home>/data/voice/generations/<id>/  one WAV per sentence + generation.json
+   ├─ <home>/output/voice/<id>.wav          the full result
+   └─ media library: the full WAV, through its public address with a token issued for it
+```
+
+The manifest lists `"engines": ["whisper"]`, so installing Voice installs whisper.cpp too; the
+audio.cpp engine is needed for Qwen3-TTS and Higgs. The backend keeps the engines' addresses and keys
+and never passes them to the page.
+
+## Layout
+
+```
+crealika-service.json   manifest: id, version, runtime, entry, engines
+models.json             model files (URL, size, SHA-256), voices of the GGUF models, the ONNX Runtime packages
+server.js               service HTTP server: page, model files for the page, /api/...
+src/models.js           which files are on disk, downloading and checking them, one at a time
+src/runtime.js          onnxruntime-node: unpacking and loading, graphics card providers
+src/gpu.js              is there a real graphics card
+src/onnx-engines.js     Silero and Kokoro on onnxruntime-node
+src/audiocpp.js         Qwen3-TTS and Higgs on the audio.cpp engine
+src/synth.js            one interface for the speech models, voices, stress for the GGUF models
+src/generations.js      generations: sentences, the full file, History, the backend runner
+src/transcribe.js       transcription on the whisper.cpp engine
+src/media.js            sending a file to the media library
+lib/crealika-service.js Crealika Desktop service glue (from the template service)
+public/                 the page; public/engines (workers, misaki), public/audio, public/text are shared with the backend
+voices/higgs/           reference recordings of the Higgs voices
+vendor/crealika-ui-core copy of Crealika UI core (scripts/sync-ui-core.js)
+test/                   unit tests and the service started with a fake host, engines and media library
+scripts/                Crealika UI core sync, release archive, a development host
+```
+
+## Development
+
+Requires Node.js 22.13+, no dependencies.
+
+```bash
+npm test
+```
+
+`node scripts/dev.js --home <dir> [--whisper <whisper-server>] [--audio <audiocpp_server url>]` runs
+the service without Crealika Desktop, with a stand-in host API, and prints the address to open in a
+browser. To have the launcher install it from this checkout, add to `<home>/config/catalog.json`:
+
+```json
+{ "services": [ { "id": "voice", "source": { "type": "dir", "path": "/path/to/crealika-desktop-voice" } } ] }
+```
+
+`CREALIKA_VOICE_CATALOG` points the service to another `models.json`, `CREALIKA_MEDIA_URL` to another
+media library, and `CREALIKA_VOICE_AUDIO_URL` to an audiocpp_server started by hand (no key) instead
+of the shared engine.
+
+## Releases
+
+Pushing a tag `v<version>` that matches `version` in `crealika-service.json` and `package.json` runs
+the tests and publishes a GitHub release (`.github/workflows/release.yml`) with `voice-<version>.tar.gz`,
+its sha256 and `catalog-entry.json` for the launcher's catalog. `node scripts/release-archive.js
+v<version>` builds the same files into `dist/` locally.
+
+## License
+
+Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+`public/engines/misaki/` is a JavaScript port of [misaki](https://github.com/hexgrad/misaki)
+(Apache-2.0, © hexgrad) with a tokenizer following spaCy (MIT, © Explosion). `vendor/crealika-ui-core/`
+is a copy of Crealika UI core under the same license, with the Onest font under the SIL Open Font
+License. The Crealika name and the logo files in `vendor/crealika-ui-core/brand/` are not covered by the
+Apache License; see [TRADEMARKS.md](TRADEMARKS.md). A fork replaces them.

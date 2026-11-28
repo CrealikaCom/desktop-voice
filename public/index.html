@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Voice · Crealika Desktop</title>
+  <link rel="stylesheet" href="/crealika-ui-core/themes/index.css">
+  <link rel="stylesheet" href="/crealika-ui-core/crealika-ui.css">
+  <link rel="stylesheet" href="/style.css">
+  <!--preferences-->
+  <script src="/crealika-ui-core/crealika-prefs.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main class="cr-page voice">
+    <div class="voice-tabs" role="tablist" aria-label="Voice">
+      <button id="tab-synth" type="button" role="tab" aria-controls="panel-synth" aria-selected="true">Synthesis</button>
+      <button id="tab-history" type="button" role="tab" aria-controls="panel-history" aria-selected="false" tabindex="-1">History</button>
+      <button id="tab-voices" type="button" role="tab" aria-controls="panel-voices" aria-selected="false" tabindex="-1">Voices</button>
+      <button id="tab-models" type="button" role="tab" aria-controls="panel-models" aria-selected="false" tabindex="-1">Models</button>
+      <button id="tab-transcribe" type="button" role="tab" aria-controls="panel-transcribe" aria-selected="false" tabindex="-1">Transcription</button>
+    </div>
+
+    <section id="panel-synth" class="voice-studio" role="tabpanel" aria-labelledby="tab-synth">
+      <form id="form" class="voice-panel voice-form" novalidate>
+        <div class="cr-field">
+          <div class="voice-label-row">
+            <label for="text">Text</label>
+            <span id="text-count" class="voice-hint muted"></span>
+          </div>
+          <textarea id="text" class="cr-input" rows="12" placeholder="Type or paste the text to read. Empty lines separate paragraphs."></textarea>
+          <div class="voice-row">
+            <button id="text-file" class="cr-button" type="button">Open a text file</button>
+            <input id="text-file-input" type="file" accept=".txt,text/plain" hidden>
+            <button id="text-clear" class="cr-button" type="button">Clear</button>
+          </div>
+        </div>
+
+        <div class="voice-pair">
+          <div class="cr-field">
+            <label for="model">Model</label>
+            <select id="model" class="cr-input"></select>
+          </div>
+          <div class="cr-field">
+            <label for="voice">Voice</label>
+            <select id="voice" class="cr-input"></select>
+          </div>
+        </div>
+        <p id="model-note" class="voice-hint muted"></p>
+
+        <div id="speed-slot"></div>
+        <div id="pitch-slot"></div>
+        <button id="settings-reset" class="voice-link" type="button">Normal speed and pitch</button>
+
+        <button id="speak" class="cr-button cr-button-primary voice-speak" type="submit">Read aloud</button>
+        <p id="form-error" class="voice-error" role="alert"></p>
+        <p id="where" class="voice-hint muted"></p>
+      </form>
+
+      <section class="voice-panel voice-result" aria-live="polite">
+        <div id="result-empty" class="voice-empty">
+          <p class="muted">The audio appears here. All sentences are joined into one file you can play, save or send to your media library.</p>
+        </div>
+        <div id="result" hidden>
+          <p class="voice-title js-title"></p>
+          <p class="muted js-meta"></p>
+          <div id="progress-slot"></div>
+          <audio id="player" class="voice-player" controls preload="metadata" hidden></audio>
+          <div class="voice-row">
+            <button id="result-stop" class="cr-button" type="button" hidden>Stop</button>
+            <button id="result-continue" class="cr-button cr-button-primary" type="button" hidden>Continue</button>
+            <a id="result-download" class="cr-button" hidden>Download WAV</a>
+            <button id="result-send" class="cr-button" type="button" hidden>Send to media library</button>
+          </div>
+          <p id="result-status" class="muted voice-status"></p>
+        </div>
+      </section>
+    </section>
+
+    <section id="panel-history" class="voice-archive" role="tabpanel" aria-labelledby="tab-history" hidden>
+      <p id="history-dir" class="muted"></p>
+      <ul id="history" class="voice-list"></ul>
+      <p id="history-empty" class="muted" hidden>Nothing here yet. Everything you have read aloud is kept here.</p>
+      <nav id="pages" class="voice-pages" aria-label="History pages" hidden>
+        <button id="page-prev" class="cr-button" type="button">Previous</button>
+        <span id="page-info" aria-current="page"></span>
+        <button id="page-next" class="cr-button" type="button">Next</button>
+      </nav>
+    </section>
+
+    <section id="panel-voices" class="voice-voices" role="tabpanel" aria-labelledby="tab-voices" hidden>
+      <div class="voice-panel voice-soon">
+        <h2>Your voices</h2>
+        <p class="muted">Soon you will keep your own voices here: a model, a voice, speed and pitch saved together under one name, and later voices made from your own recordings.</p>
+        <p class="muted">For now pick a model and a voice on the Synthesis tab; speed and pitch apply to each text you read.</p>
+      </div>
+    </section>
+
+    <section id="panel-models" class="voice-models" role="tabpanel" aria-labelledby="tab-models" hidden>
+      <div class="voice-panel voice-device">
+        <h2>Where speech is made</h2>
+        <p id="device-gpu" class="muted"></p>
+        <fieldset class="voice-choice">
+          <legend class="cr-label">Silero and Kokoro run</legend>
+          <label><input type="radio" name="run-on" value="auto"> <span>Automatically</span></label>
+          <label><input type="radio" name="run-on" value="gpu"> <span>On the graphics card</span></label>
+          <label><input type="radio" name="run-on" value="window"> <span>In this window, on the processor</span></label>
+        </fieldset>
+        <p id="device-runtime" class="voice-hint muted"></p>
+      </div>
+      <h2 class="voice-section">Speech</h2>
+      <ul id="models-tts" class="voice-model-list"></ul>
+      <h2 class="voice-section">Transcription</h2>
+      <ul id="models-asr" class="voice-model-list"></ul>
+      <p id="models-dir" class="muted"></p>
+    </section>
+
+    <section id="panel-transcribe" class="voice-transcribe" role="tabpanel" aria-labelledby="tab-transcribe" hidden>
+      <form id="tr-form" class="voice-panel voice-form" novalidate>
+        <div id="tr-drop"></div>
+        <div class="cr-field">
+          <label for="tr-history">Or a result from History</label>
+          <select id="tr-history" class="cr-input"></select>
+        </div>
+        <p id="tr-file" class="voice-hint muted"></p>
+        <div class="voice-pair">
+          <div class="cr-field">
+            <label for="tr-model">Model</label>
+            <select id="tr-model" class="cr-input"></select>
+          </div>
+          <div class="cr-field">
+            <label for="tr-language">Language</label>
+            <select id="tr-language" class="cr-input"></select>
+          </div>
+        </div>
+        <p id="tr-note" class="voice-hint muted"></p>
+        <button id="tr-run" class="cr-button cr-button-primary voice-speak" type="submit">Transcribe</button>
+        <p id="tr-error" class="voice-error" role="alert"></p>
+      </form>
+      <section class="voice-panel voice-result">
+        <div id="tr-progress"></div>
+        <div class="cr-field">
+          <label for="tr-text">Text</label>
+          <textarea id="tr-text" class="cr-input" rows="14" readonly placeholder="The transcript appears here."></textarea>
+        </div>
+        <div class="voice-row">
+          <button id="tr-copy" class="cr-button" type="button" disabled>Copy</button>
+          <button id="tr-txt" class="cr-button" type="button" disabled>Save as TXT</button>
+          <button id="tr-srt" class="cr-button" type="button" disabled>Save as SRT subtitles</button>
+          <button id="tr-to-synth" class="cr-button" type="button" disabled>Read aloud</button>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "@crealika-desktop/voice",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Crealika Desktop Voice: read texts aloud and transcribe recordings on your computer",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

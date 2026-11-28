@@ -1,0 +1,5 @@
+# Left out of release archives (scripts/release-archive.js).
+/.gitattributes export-ignore
+/.github export-ignore
+/scripts export-ignore
+/test export-ignore
