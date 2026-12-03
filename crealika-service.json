@@ -1,7 +1,7 @@
 {
   "id": "voice",
   "name": "Voice",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Read texts aloud and transcribe recordings on your computer.",
   "runtime": "node",
   "entry": "server.js",
