@@ -40,7 +40,7 @@ async function serviceSwitcher() {
 }
 
 // Signing in and out happens in the launcher, so the header has no sign-in button or sign out.
-mountAppHeader({
+const header = mountAppHeader({
   locale: 'en',
   locales: ['en'],
   title: 'Voice',
@@ -111,9 +111,16 @@ for (const id of TABS) {
 
 const modelById = (id) => state?.models.find((m) => m.id === id);
 const ttsModels = () => state.models.filter((m) => m.kind === 'tts');
+let shownUsername;
 
 async function refresh() {
   state = await api('/api/state');
+  const { user } = state;
+  const username = user ? user.username ?? user.sub : null;
+  if (username !== shownUsername) {
+    shownUsername = username;
+    header.setAccount(user ? { username } : null);
+  }
   renderForm();
   if (!$('panel-models').hidden) renderModels();
   if (!$('panel-transcribe').hidden) renderTranscribe();
@@ -743,5 +750,7 @@ $('tr-to-synth').addEventListener('click', () => {
 // ---- start ----
 
 await refresh();
+// The shared session can change while the launcher has focus.
+window.addEventListener('focus', () => refresh().catch((err) => console.error(err)));
 // A backend generation that is still running (the window was reopened) is shown again.
 if (state.running) openGeneration(state.running).catch(() => {});
