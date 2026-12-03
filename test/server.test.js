@@ -24,6 +24,7 @@ const blobs = {
 let tmp, fakes, host, child, base, cookie;
 const speech = [];
 const acquired = [];
+const released = [];
 const inference = [];
 const media = [];
 let signedIn = false;
@@ -120,6 +121,11 @@ before(async () => {
       acquired.push({ engine: m[1], ...JSON.parse(await body(req)) });
       return json(200, m[1] === 'audio' ? { url: `${fakesUrl}/audio/`, apiKey: 'audio-key' } : { url: `${fakesUrl}/whisper/`, apiKey: 'whisper-key' });
     }
+    const rel = /^\/v1\/engines\/(audio|whisper)\/release$/.exec(url.pathname);
+    if (rel) {
+      released.push({ engine: rel[1], ...JSON.parse((await body(req)) || '{}') });
+      return json(200, { ok: true });
+    }
     return json(404, {});
   });
   const hostUrl = await listen(host);
@@ -132,7 +138,7 @@ before(async () => {
       CREALIKA_SERVICE_ID: 'voice', CREALIKA_HOME: tmp,
       CREALIKA_DATA_DIR: path.join(tmp, 'data'), CREALIKA_OUTPUT_DIR: path.join(tmp, 'output'), CREALIKA_MODELS_DIR: path.join(tmp, 'models'),
       CREALIKA_LAUNCHER_URL: hostUrl, CREALIKA_LAUNCHER_TOKEN: token, CREALIKA_SERVICE_SECRET: secret,
-      CREALIKA_VOICE_CATALOG: path.join(tmp, 'models.json'), CREALIKA_MEDIA_URL: mediaUrl,
+      CREALIKA_VOICE_CATALOG: path.join(tmp, 'models.json'), CREALIKA_MEDIA_URL: mediaUrl, CREALIKA_VOICE_ENGINE_IDLE_MS: '300',
     },
   });
   const port = await new Promise((resolve, reject) => {
@@ -248,6 +254,14 @@ test('backend path: Qwen3-TTS on audio.cpp with the preset voice and the languag
   assert.deepEqual(speech.map((s) => [s.model, s.options.voice_id, s.options.language]), [['qwen', 'ryan', 'ru'], ['qwen', 'ryan', 'en']]);
   // Speed 2 is applied afterwards: two half-second sentences become a quarter second each.
   assert.ok(Math.abs(g.duration - (0.5 + 0.15)) < 0.02, String(g.duration));
+
+  // The idle model leaves the graphics memory; the next text loads it again.
+  await until(() => released.length);
+  assert.deepEqual(released, [{ engine: 'audio', model: 'Qwen/model.bin' }]);
+  const again = (await call('/api/generations', { method: 'POST', json: { text: 'Again.', model: 'qwen3-tts', voice: 'ryan' } })).body.generation;
+  await until(async () => (await call(`/api/generations/${again.id}`)).body.generation.status === 'done');
+  assert.equal(acquired.filter((a) => a.engine === 'audio').length, 2);
+  assert.equal((await call(`/api/generations/${again.id}`, { method: 'DELETE' })).status, 200);
 });
 
 test('History lists the generations; the media library gets the full file', async () => {

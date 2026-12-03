@@ -69,7 +69,7 @@ const clock = (s) => {
   return `${h ? `${h}:` : ''}${mm}:${String(t % 60).padStart(2, '0')}`;
 };
 const when = (iso) => new Date(iso).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
-const LANG = { ru: 'Russian', en: 'English', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', pt: 'Portuguese', uk: 'Ukrainian', pl: 'Polish', auto: 'Detect automatically' };
+const LANG = { ru: 'Russian', en: 'English', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', pt: 'Portuguese', uk: 'Ukrainian', pl: 'Polish', auto: 'Detect automatically', multi: 'more than 100 languages' };
 const ACCENT = { 'en-US': 'American', 'en-GB': 'British', ru: 'Russian', en: 'English' };
 
 function download(name, text, type = 'text/plain') {

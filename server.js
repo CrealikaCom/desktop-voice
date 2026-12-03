@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   accessToken, acquireEngine, EngineUnavailable, launcherGet, listEngines, preferences, preferencesMeta, readEnv, readJson,
-  sendJson, sendText, serve, servicesRoute, serveUiCore, setPreferences,
+  releaseEngine, sendJson, sendText, serve, servicesRoute, serveUiCore, setPreferences,
 } from './lib/crealika-service.js';
 import { PITCH, SPEED } from './public/audio/dsp.js';
 import { AudioEngineError, createAudioEngine } from './src/audiocpp.js';
@@ -53,7 +53,33 @@ const acquire = (engine) => async (model) => {
   held.add(engine);
   return e;
 };
-const audio = createAudioEngine({ acquire: acquire('audio') });
+
+// The audio.cpp models take gigabytes of graphics memory, so only the one in use stays loaded, and it
+// is released after a few idle minutes.
+const AUDIO_IDLE_MS = Number(process.env.CREALIKA_VOICE_ENGINE_IDLE_MS) || 5 * 60_000;
+let audioModel = null;
+let audioUsedAt = 0;
+async function releaseAudio() {
+  const model = audioModel;
+  if (!model) return;
+  audioModel = null;
+  audio.forget(model);
+  held.delete('audio');
+  await releaseEngine(cfg, 'audio', { model }).catch((err) => console.error(err));
+}
+const audio = createAudioEngine({
+  acquire: async (model) => {
+    if (audioModel !== model) await releaseAudio();
+    const e = await acquire('audio')(model);
+    audioModel = model;
+    audioUsedAt = Date.now();
+    return e;
+  },
+});
+setInterval(() => {
+  if (runner.current()) audioUsedAt = Date.now();
+  else if (Date.now() - audioUsedAt > AUDIO_IDLE_MS) releaseAudio();
+}, Math.min(15_000, AUDIO_IDLE_MS / 2)).unref();
 const synth = createSynth({ catalog, models, runtime, audio, prefersGpu: async () => gpuWanted(), higgsDir: path.join(here, 'voices', 'higgs') });
 const generations = createGenerations({ dataDir: cfg.dataDir, outputDir: cfg.outputDir });
 const runner = createRunner({ synth, generations });

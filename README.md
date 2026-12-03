@@ -13,7 +13,7 @@ audio or video file (or a result from History) into text and subtitles with Whis
 | [Silero](https://github.com/snakers4/silero-models) v5 CIS base, with Silero Stress | Russian | 29 | this window, or the graphics card | 108 MB, included |
 | [faster-kokoro](https://github.com/akinvox/faster-kokoro): [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) with a distilled mel head and the [Vocos](https://github.com/gemelo-ai/vocos) vocoder | English | 28 American and British | this window, or the backend | about 200 MB, included |
 | [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), Q8_0 GGUF | 10 languages | 9 built-in | the shared audio.cpp engine | 2.8 GB, optional |
-| [Higgs Audio v3 TTS 4B](https://huggingface.co/bosonai/higgs-tts-3-4b), Q8_0 GGUF | Russian, English and more | 4 (see below) | the shared audio.cpp engine | 5.1 GB, optional |
+| [Higgs Audio v3 TTS 4B](https://huggingface.co/bosonai/higgs-tts-3-4b), Q8_0 GGUF | more than 100 | 4 (see below) | the shared audio.cpp engine | 5.1 GB, optional |
 | [Whisper](https://github.com/openai/whisper) Base and Large v3 Turbo, ggml | many | — | the shared whisper.cpp engine | 82 MB / 574 MB, optional |
 
 Silero, Kokoro and Whisper are MIT or Apache-2.0, Qwen3-TTS is Apache-2.0. **Higgs Audio v3 is under
@@ -87,9 +87,9 @@ backend (server.js) ── onnxruntime-node: Silero, Kokoro
    └─ media library: the full WAV, through its public address with a token issued for it
 ```
 
-The manifest lists `"engines": ["whisper"]`, so installing Voice installs whisper.cpp too; the
-audio.cpp engine is needed for Qwen3-TTS and Higgs. The backend keeps the engines' addresses and keys
-and never passes them to the page.
+The manifest lists `"engines": ["audio", "whisper"]`, so installing Voice installs audio.cpp and
+whisper.cpp too. Each model file of audio.cpp and of whisper.cpp runs as its own engine process. The
+backend keeps the engines' addresses and keys and never passes them to the page.
 
 ## Layout
 

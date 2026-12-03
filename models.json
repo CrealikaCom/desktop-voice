@@ -195,10 +195,7 @@
       "kind": "tts",
       "runs": "audio",
       "family": "higgs_audio_tts",
-      "languages": [
-        "ru",
-        "en"
-      ],
+      "languages": ["multi"],
       "summary": "Slow, very natural speech. Needs a graphics card with 8 GB of memory.",
       "license": "Boson Higgs TTS 3 Research and Non-Commercial License",
       "nonCommercial": true,

@@ -72,9 +72,9 @@ export function createAudioEngine({ acquire, fetch = globalThis.fetch, env = pro
       return decodeWav(bytes);
     },
 
-    // Forget the instances (after the engine was released).
-    reset() {
-      instances.clear();
+    // Forgets the engine of a model file (after it was released).
+    forget(modelFile) {
+      instances.delete(modelFile);
     },
   };
 }
