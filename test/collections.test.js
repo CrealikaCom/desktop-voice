@@ -137,7 +137,11 @@ test('a stopped download goes on with what is missing; what has arrived can be b
   const held = new Promise((r) => { release = r; });
   answer = (name) => (name === 'audio/two.wav' ? held : null);
   store.download('books');
-  while (!(await store.voices('books')).total) await new Promise((r) => setTimeout(r, 5));
+  // Asked all the time, also while the listing arrives: the collection must not pass for a whole one.
+  while (!(await store.voices('books')).total) {
+    assert.equal((await stateOf(store)).ready, false);
+    await new Promise(setImmediate);
+  }
   assert.deepEqual((await store.voices('books')).items.map((v) => v.id), ['one']);
   await assert.rejects(store.remove('books'), { code: 'busy' });
   await store.cancel('books');

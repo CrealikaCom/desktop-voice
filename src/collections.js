@@ -84,9 +84,9 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
   }
 
   // The listing, with the files that are left out because the host has them damaged.
-  async function keepListing(c) {
+  async function keepListing(c, files = c.listing) {
     await fs.mkdir(path.dirname(listingFile(c)), { recursive: true });
-    await fs.writeFile(listingFile(c), JSON.stringify({ revision: c.revision, files: c.listing, damaged: [...c.damaged] }));
+    await fs.writeFile(listingFile(c), JSON.stringify({ revision: c.revision, files, damaged: [...c.damaged] }));
   }
 
   // A request that waits out the limits of the host and short failures of the network.
@@ -129,8 +129,10 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
     if (listingDigest(files) !== c.digest || !files.every(([rel]) => safeRel(rel))) {
       throw new CollectionError(502, 'checksum_mismatch', 'The collection differs from the one Voice was checked with');
     }
+    await keepListing(c, files);
+    // Both at once: a listing without its missing files would pass for a whole collection.
+    c.missing = new Map(files.map((f) => [f[0], f]));
     c.listing = files;
-    await keepListing(c);
   }
 
   async function fetchFile(c, [rel, size, hash], signal) {
