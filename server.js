@@ -14,12 +14,16 @@ import {
   releaseEngine, sendJson, sendText, serve, servicesRoute, serveUiCore, setPreferences,
 } from './lib/crealika-service.js';
 import { PITCH, SPEED } from './public/audio/dsp.js';
+import { hasStress } from './public/text/stress.js';
 import { AudioEngineError, createAudioEngine } from './src/audiocpp.js';
+import { CollectionError, createCollections } from './src/collections.js';
+import { createCustomVoices, VOICE_LIMITS, VoiceError } from './src/custom-voices.js';
 import { createGenerations, createRunner, GenerationError, LIMITS, summary } from './src/generations.js';
 import { detectGpu } from './src/gpu.js';
 import { MediaError, mediaUrl, uploadFile } from './src/media.js';
 import { createModels, ModelsError } from './src/models.js';
 import { createRuntime } from './src/runtime.js';
+import { createStressModels } from './src/stress-models.js';
 import { createSynth, SynthError } from './src/synth.js';
 import { createTranscriber, LANGUAGES, MAX_BYTES, TranscribeError } from './src/transcribe.js';
 
@@ -33,6 +37,7 @@ const models = createModels({
   roots: { models: modelsRoot, runtime: path.join(cfg.dataDir, 'runtime') },
   stateFile: path.join(cfg.dataDir, 'models-verified.json'),
 });
+const collections = createCollections({ catalog: catalog.collections, modelsDir: modelsRoot, dataDir: cfg.dataDir, host: process.env.CREALIKA_VOICE_DATASETS_URL });
 const runtime = createRuntime({ models });
 const gpu = await detectGpu();
 
@@ -77,16 +82,18 @@ const audio = createAudioEngine({
   },
 });
 setInterval(() => {
-  if (runner.current()) audioUsedAt = Date.now();
+  if (runner.busy()) audioUsedAt = Date.now();
   else if (Date.now() - audioUsedAt > AUDIO_IDLE_MS) releaseAudio();
 }, Math.min(15_000, AUDIO_IDLE_MS / 2)).unref();
-const synth = createSynth({ catalog, models, runtime, audio, prefersGpu: async () => gpuWanted(), higgsDir: path.join(here, 'voices', 'higgs') });
+const customVoices = createCustomVoices({ dataDir: cfg.dataDir });
+const stressModels = createStressModels({ catalog, models });
+const synth = createSynth({ catalog, models, runtime, audio, prefersGpu: async () => gpuWanted(), higgsDir: path.join(here, 'voices', 'higgs'), customVoices, stressModels });
 const generations = createGenerations({ dataDir: cfg.dataDir, outputDir: cfg.outputDir });
 const runner = createRunner({ synth, generations });
 const transcriber = createTranscriber({ acquire: acquire('whisper') });
 
 const modelById = (id) => catalog.models.find((m) => m.id === id);
-const AUDIO_MODELS = catalog.models.filter((m) => m.runs === 'audio').map((m) => m.id);
+const AUDIO_MODELS = catalog.models.filter((m) => m.kind === 'tts' && m.runs === 'audio').map((m) => m.id);
 
 // The bundled models download by themselves; the runtime too, when the backend will need it.
 async function wantRuntime() {
@@ -98,13 +105,16 @@ const wantsRuntime = () => models.has('onnxruntime');
 // The backend path: the runtime, and the full-precision models it uses when there is a graphics card.
 function downloadBackend() {
   models.download('onnxruntime');
-  if (gpuWanted()) for (const m of catalog.models) if (m.kind === 'addon') models.download(m.id);
+  if (gpuWanted()) for (const m of catalog.models) if (m.gpuModel) models.download(m.gpuModel);
 }
 models.onReady(async (id) => {
   if (AUDIO_MODELS.includes(id) && wantsRuntime()) models.download('onnxruntime');
+  // The small adapter for stress marks comes along, so that marks work without the internet later.
+  if (modelById(id)?.stress) models.download(modelById(id).stress.adapter);
 });
 for (const m of catalog.models) if (m.bundled && !(await models.ready(m.id))) models.download(m.id);
 if (wantsRuntime() && (await wantRuntime())) downloadBackend();
+for (const m of catalog.models) if (m.stress && (await models.ready(m.id))) models.download(m.stress.adapter);
 
 // Backend generations interrupted by a closed service continue; page generations wait for the page.
 for (const g of await generations.interrupted()) {
@@ -131,7 +141,7 @@ async function modelList() {
   const st = await models.status();
   const byId = new Map(st.items.map((x) => [x.id, x]));
   return {
-    models: catalog.models.map((m) => ({
+    models: await Promise.all(catalog.models.map(async (m) => ({
       id: m.id,
       name: m.name,
       kind: m.kind,
@@ -141,10 +151,13 @@ async function modelList() {
       summary: m.summary,
       license: m.license,
       nonCommercial: Boolean(m.nonCommercial),
+      cloning: Boolean(m.cloning),
+      controlTags: Boolean(m.controlTags),
       source: m.source,
       dir: models.dirOf(m.id),
       ...byId.get(m.id),
-    })),
+      stress: await stressModels.status(m.id),
+    }))),
     runtime: byId.get('onnxruntime') ?? null,
     download: st.download,
     queue: st.queue,
@@ -192,12 +205,12 @@ async function serveModelFile(req, res, id, rel) {
   createReadStream(file).pipe(res);
 }
 
-// A WAV file with Range support, so the player can seek.
-async function serveWav(req, res, file, name) {
+// An audio file with Range support, so the player can seek.
+async function serveAudio(req, res, file, { name = null, type = 'audio/wav' } = {}) {
   const st = await fs.stat(file).catch(() => null);
   if (!st) return sendText(res, 404, 'not found');
   const headers = {
-    'content-type': 'audio/wav', 'accept-ranges': 'bytes', 'cache-control': 'no-cache', ...ISOLATION,
+    'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-cache', ...ISOLATION,
     ...(name ? { 'content-disposition': `attachment; filename="${name}"` } : {}),
   };
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
@@ -230,22 +243,53 @@ async function readBody(req, limit) {
 
 const fileName = (g) => `voice-${g.createdAt.slice(0, 10)}-${g.id.slice(0, 6)}.wav`;
 
+const engineMessage = (err, engine) => (err.code === 'not_installed' ? `Install ${engine} in Crealika Desktop, Engines` : err.message);
+
+// The demo is made in the background: the page asks for the list of voices until it is ready. While a text
+// is being read the voice is saved without a demo, and the page offers to make it later.
+function startDemo(voice) {
+  runner.runTask(voice.id, async (signal) => customVoices.makeDemo(voice.id, await synth.engine(voice.model, { stress: hasStress(voice.demoText), signal }), { signal }).catch(async (err) => {
+    if (signal.aborted) return;
+    console.error(err);
+    await customVoices.failDemo(voice.id, err instanceof EngineUnavailable ? engineMessage(err, 'audio.cpp') : String(err.message ?? err));
+  })).catch((err) => console.error(err));
+}
+// A voice that is reading a text keeps its files until the text is done.
+async function needVoiceFree(id) {
+  const reading = runner.current();
+  if (reading && (await generations.get(reading)).voice === id) throw new VoiceError(409, 'busy', 'This voice is reading a text; wait for it or stop it');
+}
+const voiceView = (v) => ({ ...v, demo: { ...v.demo, making: runner.task() === v.id } });
+
+// The voice form: multipart with `voice` (JSON) and, for a new recording, `recording` (WAV).
+async function readVoiceForm(req) {
+  const bytes = await readBody(req, VOICE_LIMITS.recordingBytes + (64 << 10));
+  try {
+    const form = await new Response(bytes, { headers: { 'content-type': req.headers['content-type'] ?? '' } }).formData();
+    const recording = form.get('recording');
+    return {
+      fields: JSON.parse(form.get('voice')) ?? {},
+      recording: recording instanceof File ? new Uint8Array(await recording.arrayBuffer()) : null,
+      fileName: recording instanceof File ? recording.name : null,
+    };
+  } catch {
+    throw new VoiceError(400, 'bad_voice', 'The voice form is damaged');
+  }
+}
+
 serve(cfg, async (req, res, url) => {
   try {
     await route(req, res, url);
   } catch (err) {
-    if (err instanceof GenerationError || err instanceof MediaError || err instanceof TranscribeError) {
+    if (err instanceof GenerationError || err instanceof MediaError || err instanceof TranscribeError || err instanceof VoiceError || err instanceof CollectionError) {
       return sendJson(res, err.status, { error: err.code, message: err.message });
     }
     if (err instanceof ModelsError) return sendJson(res, err.code === 'unknown_model' ? 404 : 409, { error: err.code, message: err.message });
     if (err instanceof SynthError) return sendJson(res, err.code === 'unknown_model' ? 404 : 409, { error: err.code, message: err.message });
     if (err instanceof AudioEngineError) return sendJson(res, 502, { error: err.code, message: err.message });
     if (err instanceof EngineUnavailable) {
-      const names = { audio: 'audio.cpp', whisper: 'whisper.cpp' };
-      const engine = url.pathname.startsWith('/api/transcribe') ? names.whisper : names.audio;
-      return sendJson(res, err.code === 'not_installed' ? 409 : 503, {
-        error: err.code, message: err.code === 'not_installed' ? `Install ${engine} in Crealika Desktop, Engines` : err.message,
-      });
+      const engine = url.pathname.startsWith('/api/transcribe') ? 'whisper.cpp' : 'audio.cpp';
+      return sendJson(res, err.code === 'not_installed' ? 409 : 503, { error: err.code, message: engineMessage(err, engine) });
     }
     throw err;
   }
@@ -261,7 +305,7 @@ async function route(req, res, url) {
   if (m && method === 'GET') return serveModelFile(req, res, m[1], decodeURIComponent(m[2]));
 
   if (pathname === '/api/state' && method === 'GET') {
-    const [session, prefs, list, engines] = await Promise.all([launcherGet(cfg, '/v1/session'), preferences(cfg), modelList(), engineStatus()]);
+    const [session, prefs, list, engines, sets] = await Promise.all([launcherGet(cfg, '/v1/session'), preferences(cfg), modelList(), engineStatus(), collections.status()]);
     return sendJson(res, 200, {
       user: session.user ? { sub: session.user.sub, username: session.user.username ?? null } : null,
       media: Boolean(mediaUrl(session)),
@@ -270,6 +314,7 @@ async function route(req, res, url) {
       settings,
       backendSynthesis: gpuWanted() && Boolean(list.runtime?.ready),
       ...list,
+      collections: sets,
       engines,
       limits: { textChars: LIMITS.textChars, speed: SPEED, pitch: PITCH, transcribeBytes: MAX_BYTES },
       languages: LANGUAGES,
@@ -304,8 +349,68 @@ async function route(req, res, url) {
   if (m && method === 'DELETE') {
     const item = modelById(m[1]);
     if (!item || item.bundled) return sendJson(res, 409, { error: 'bundled', message: 'This model comes with Voice' });
+    await stressModels.remove(m[1]);
     await models.remove(m[1]);
     return sendJson(res, 200, await modelList());
+  }
+
+  m = /^\/api\/collections\/([a-z0-9-]+)(?:\/(download|cancel|voices))?$/.exec(pathname);
+  if (m) {
+    const [, id, rest] = m;
+    if (rest === 'voices' && method === 'GET') {
+      const q = url.searchParams;
+      const int = (name, fallback, max) => Math.min(max, Math.max(0, Number.parseInt(q.get(name) ?? '', 10) || fallback));
+      return sendJson(res, 200, await collections.voices(id, {
+        q: (q.get('q') ?? '').slice(0, 200), gender: q.get('gender') ?? '', age: q.get('age') ?? '', delivery: q.get('delivery') ?? '', offset: int('offset', 0, 1e6), limit: int('limit', 50, 200),
+      }));
+    }
+    if (rest === 'download' && method === 'POST') collections.download(id);
+    else if (rest === 'cancel' && method === 'POST') await collections.cancel(id);
+    else if (!rest && method === 'DELETE') await collections.remove(id);
+    else return sendText(res, 405, 'method not allowed');
+    return sendJson(res, 200, { collections: await collections.status() });
+  }
+  m = /^\/api\/collections\/([a-z0-9-]+)\/voices\/([^/]+)\/audio$/.exec(pathname);
+  if (m && method === 'GET') {
+    const { file, type } = await collections.clip(m[1], decodeURIComponent(m[2]));
+    return serveAudio(req, res, file, { type });
+  }
+
+  if (pathname === '/api/voices' && method === 'GET') {
+    return sendJson(res, 200, { voices: (await customVoices.list(url.searchParams.get('model'))).map(voiceView) });
+  }
+  if (pathname === '/api/voices' && method === 'POST') {
+    const model = modelById(url.searchParams.get('model') ?? '');
+    if (!model?.cloning) return sendJson(res, 404, { error: 'unknown_model', message: 'This model does not support custom voices' });
+    const { fields, recording, fileName: name } = await readVoiceForm(req);
+    if (!(await models.ready(model.id))) return sendJson(res, 409, { error: 'not_ready', message: `${model.name} is not downloaded yet` });
+    const voice = await customVoices.create(model.id, fields, recording, name);
+    if (!runner.busy()) startDemo(voice);
+    return sendJson(res, 201, { voice: voiceView(voice) });
+  }
+  m = /^\/api\/voices\/(custom-[0-9a-f]{12})(?:\/(demo|recording))?$/.exec(pathname);
+  if (m) {
+    const [, id, rest] = m;
+    const voice = await customVoices.get(id);
+    if (rest && method === 'GET') return serveAudio(req, res, customVoices.file(id, rest));
+    if (rest === 'demo' && method === 'POST') {
+      startDemo(voice);
+      return sendJson(res, 202, { voice: voiceView(voice) });
+    }
+    if (!rest && method === 'PUT') {
+      const { fields, recording, fileName: name } = await readVoiceForm(req);
+      if (runner.task() === id) runner.needFree();
+      await needVoiceFree(id);
+      const saved = await customVoices.update(id, fields, recording, name);
+      if (!saved.demo.ready && !runner.busy()) startDemo(saved);
+      return sendJson(res, 200, { voice: voiceView(saved) });
+    }
+    if (!rest && method === 'DELETE') {
+      await needVoiceFree(id);
+      await runner.stopTask(id);
+      await customVoices.remove(id);
+      return sendJson(res, 200, { ok: true });
+    }
   }
 
   if (pathname === '/api/generations' && method === 'POST') {
@@ -317,9 +422,10 @@ async function route(req, res, url) {
     const voice = voices.find((v) => v.id === body.voice);
     if (!voice) return sendJson(res, 400, { error: 'unknown_voice', message: 'Choose a voice' });
     const where = await whereFor(model.id);
-    if (where === 'server' && runner.current()) return sendJson(res, 409, { error: 'busy', message: 'Another text is being read; wait for it or stop it' });
+    if (where === 'server') runner.needFree();
     const g = await generations.create({
       text: body.text, model: model.id, modelName: model.name, voice: voice.id, voiceName: voice.name, speed: body.speed, pitch: body.pitch, where,
+      controlTags: Boolean(model.controlTags),
     });
     if (where === 'server') runner.start(g.id).catch(() => {});
     return sendJson(res, 201, { generation: g });
@@ -332,7 +438,7 @@ async function route(req, res, url) {
   m = /^\/api\/generations\/([0-9a-f]{16})(?:\/(.+))?$/.exec(pathname);
   if (m) {
     const [, id, rest = ''] = m;
-    if (!rest && method === 'GET') return sendJson(res, 200, { generation: await generations.get(id), running: runner.current() === id });
+    if (!rest && method === 'GET') return sendJson(res, 200, { generation: await generations.get(id), running: runner.current() === id, making: runner.current() === id && runner.making() });
     if (!rest && method === 'DELETE') {
       if (runner.current() === id) await runner.cancel(id);
       await generations.remove(id);
@@ -344,7 +450,7 @@ async function route(req, res, url) {
       const g = await generations.putSentence(id, Number(s[1]), await readBody(req, LIMITS.sentenceBytes), { prepared });
       return sendJson(res, 200, { done: g.done, total: g.sentences.length });
     }
-    if (s && s[2] && method === 'GET') return serveWav(req, res, generations.sentenceFile(id, Number(s[1])));
+    if (s && s[2] && method === 'GET') return serveAudio(req, res, generations.sentenceFile(id, Number(s[1])));
     if (rest === 'finish' && method === 'POST') return sendJson(res, 200, { generation: summary(await generations.finish(id)) });
     if (rest === 'cancel' && method === 'POST') {
       await runner.cancel(id);
@@ -363,7 +469,7 @@ async function route(req, res, url) {
     }
     if (rest === 'audio' && method === 'GET') {
       const g = await generations.get(id);
-      return serveWav(req, res, generations.fullFile(id), url.searchParams.has('download') ? fileName(g) : null);
+      return serveAudio(req, res, generations.fullFile(id), { name: url.searchParams.has('download') ? fileName(g) : null });
     }
     if (rest === 'media' && method === 'POST') {
       const g = await generations.get(id);

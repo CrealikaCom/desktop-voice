@@ -1,21 +1,26 @@
 // Voice page: Synthesis (text, model, voice, speed and pitch; the result), History (everything read
-// aloud), Voices (coming), Models (bundled and installable models, where synthesis runs) and
+// aloud), Voices (custom voices, voices.js), Models (bundled and installable models, where synthesis runs) and
 // Transcription (audio -> text with Whisper).
 import { applyTheme, createBusy, createDropzone, createSlider, mountAppHeader, showToast } from '/crealika-ui-core/crealika-ui.js';
 import { runInPage, toWav16k } from '/engines/client.js';
+import { attachTagSuggestions, createTagPalette } from '/tags-input.js';
+import { createStressButton } from '/stress-input.js';
+import { hasStress } from '/text/stress.js';
+import { createCollections } from '/collections.js';
+import { createVoicesTab } from '/voices.js';
 
 const $ = (id) => document.getElementById(id);
 let state = null;
 
-async function api(url, { method = 'GET', body, raw } = {}) {
+async function api(url, { method = 'GET', body, raw, form: data } = {}) {
   const res = await fetch(url, {
     method,
     headers: body && !raw ? { 'content-type': 'application/json' } : raw ? { 'content-type': 'application/octet-stream' } : {},
-    body: raw ?? (body ? JSON.stringify(body) : undefined),
+    body: data ?? raw ?? (body ? JSON.stringify(body) : undefined),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
-  return data;
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(answer.message ?? `HTTP ${res.status}`);
+  return answer;
 }
 
 // The switcher between Crealika Desktop services; without the list the header shows the title.
@@ -91,6 +96,8 @@ function selectTab(next, focus = false) {
   }
   if (focus) $(`tab-${next}`).focus();
   if (next === 'history') history.show();
+  if (next === 'voices') voicesTab.show();
+  else voicesTab.hide();
   if (next === 'models') renderModels();
   if (next === 'transcribe') renderTranscribe();
 }
@@ -110,7 +117,7 @@ for (const id of TABS) {
 // ---- state ----
 
 const modelById = (id) => state?.models.find((m) => m.id === id);
-const ttsModels = () => state.models.filter((m) => m.kind === 'tts');
+const ttsModels = () => (state?.models ?? []).filter((m) => m.kind === 'tts');
 let shownUsername;
 
 async function refresh() {
@@ -122,14 +129,16 @@ async function refresh() {
     header.setAccount(user ? { username } : null);
   }
   renderForm();
+  if (!$('panel-voices').hidden) voicesTab.render();
   if (!$('panel-models').hidden) renderModels();
   if (!$('panel-transcribe').hidden) renderTranscribe();
+  collections.render();
 }
 
 // Downloads and backend generations are followed by polling; the page path reports by itself.
 setInterval(() => {
   if (document.hidden) return;
-  if (state?.download || state?.queue?.length || !$('panel-models').hidden) refresh().catch(() => {});
+  if (state?.download || state?.queue?.length || collections.busy() || !$('panel-models').hidden) refresh().catch(() => {});
 }, 1500);
 
 // ---- Synthesis: the form ----
@@ -192,11 +201,14 @@ function voiceLabel(v) {
 }
 
 let renderingVoices = 0;
+// The chosen model reads only with the user's own voices, and there are none yet.
+let needsVoice = false;
 async function renderVoices() {
   const id = form.model;
   const turn = ++renderingVoices;
   const select = $('voice');
   const m = modelById(id);
+  needsVoice = false;
   if (!m?.ready) {
     select.replaceChildren(option('', '—'));
     select.disabled = true;
@@ -204,9 +216,16 @@ async function renderVoices() {
   }
   const list = await voicesOf(id).catch(() => []);
   if (turn !== renderingVoices) return;
-  const chosen = form.voices[id] ?? list[0]?.id;
-  select.replaceChildren(...list.map((v) => option(v.id, voiceLabel(v), { selected: v.id === chosen })));
+  const chosen = list.some((v) => v.id === form.voices[id]) ? form.voices[id] : list[0]?.id;
+  const options = (custom) => list.filter((v) => Boolean(v.custom) === custom).map((v) => option(v.id, voiceLabel(v), { selected: v.id === chosen }));
+  const own = options(true);
+  const included = options(false);
+  // Groups only when there are both kinds.
+  if (own.length && included.length) select.replaceChildren(el('optgroup', { label: 'Your voices' }, own), el('optgroup', { label: 'Included voices' }, included));
+  else select.replaceChildren(...(list.length ? [...own, ...included] : [option('', '—')]));
   select.disabled = !list.length;
+  needsVoice = m.cloning && !list.length;
+  renderForm();
 }
 
 function engineMissing(m) {
@@ -244,13 +263,25 @@ function renderForm() {
   if (m?.ready) {
     const missing = engineMissing(m);
     if (missing) notes.push(missing);
+    if (needsVoice) notes.push(`${m.name} reads with your own voices: add one on the Voices tab.`);
     if (m.nonCommercial) notes.push(`${m.name}: non-commercial use only (${m.license}).`);
     if (m.languages.length) notes.push(`Languages: ${m.languages.map((l) => LANG[l] ?? l).join(', ')}.`);
   }
   $('model-note').textContent = notes.join(' ');
+  $('text-tags').hidden = !m?.controlTags;
+  $('text-stress').hidden = !m?.languages.some((l) => l === 'ru' || l === 'multi');
+  renderStressNote();
   $('where').textContent = whereText(m);
-  $('speak').disabled = Boolean(!m?.ready || (m && engineMissing(m)) || current?.running);
+  $('speak').disabled = Boolean(!m?.ready || (m && engineMissing(m)) || needsVoice || current?.running);
   updateCount();
+}
+
+// Reading marked text takes another file of the model, made on the first use.
+function renderStressNote() {
+  const m = modelById(form.model);
+  const needed = Boolean(m?.ready && m.stress && !m.stress.made && hasStress($('text').value));
+  $('stress-note').hidden = !needed;
+  if (needed) $('stress-note').textContent = `The text has stress marks. The first time, ${m.name} is prepared to follow them: it takes about a minute and ${size(m.stress.size)} on the disk.`;
 }
 
 $('model').addEventListener('change', () => {
@@ -278,8 +309,26 @@ function updateCount() {
 }
 $('text').addEventListener('input', () => {
   updateCount();
+  renderStressNote();
   try {
     localStorage.setItem(TEXT_KEY, $('text').value);
+  } catch {
+    // not kept
+  }
+});
+attachTagSuggestions($('text'), { enabled: () => Boolean(modelById(form.model)?.controlTags) });
+$('text-tags').append(createTagPalette($('text')));
+$('text-stress').append(createStressButton($('text')));
+$('cv-stress').append(createStressButton($('cv-demo')));
+const TAGS_KEY = 'voice.tags';
+try {
+  $('text-tags').open = localStorage.getItem(TAGS_KEY) !== 'closed';
+} catch {
+  $('text-tags').open = true;
+}
+$('text-tags').addEventListener('toggle', () => {
+  try {
+    localStorage.setItem(TAGS_KEY, $('text-tags').open ? 'open' : 'closed');
   } catch {
     // not kept
   }
@@ -351,7 +400,8 @@ function showResult(g, { running = false } = {}) {
       busy = createBusy({ title: 'Reading aloud', startedAt: Date.now(), elapsed: (s) => clock(s) });
       $('progress-slot').append(busy.element);
     }
-    busy.update({ hint: `${g.done} of ${total} sentences`, progress: total ? g.done / total : null });
+    if (making) busy.update({ title: 'Preparing the model for stress marks', hint: 'Once for this model, less than a minute', progress: null });
+    else busy.update({ title: 'Reading aloud', hint: `${g.done} of ${total} sentences`, progress: total ? g.done / total : null });
   } else stopBusy();
   renderForm();
 }
@@ -360,9 +410,9 @@ async function followServer(id) {
   clearTimeout(poll);
   const tick = async () => {
     try {
-      const { generation: g, running } = await api(`/api/generations/${id}`);
+      const { generation: g, running, making } = await api(`/api/generations/${id}`);
       if (current?.g.id !== id) return;
-      showResult(g, { running: running || (g.status === 'synthesizing' && g.where === 'server') });
+      showResult(g, { running: running || (g.status === 'synthesizing' && g.where === 'server'), making });
       if (g.status === 'synthesizing' && g.where === 'server') poll = setTimeout(tick, 1000);
       else history.dirty = true;
     } catch (err) {
@@ -592,7 +642,7 @@ function modelCard(m) {
   if (m.ready && !m.bundled) {
     const b = el('button', { className: 'cr-button', type: 'button', textContent: 'Remove' });
     b.addEventListener('click', async () => {
-      if (!confirm(`Remove ${m.name} (${size(m.size)}) from this computer? You can install it again later.`)) return;
+      if (!confirm(`Remove ${m.name} (${size(m.size + (m.stress?.made ? m.stress.size : 0))}) from this computer? You can install it again later.`)) return;
       await api(`/api/models/${m.id}`, { method: 'DELETE' }).then(refresh, (err) => showToast(err.message));
       voiceCache.delete(m.id);
     });
@@ -611,6 +661,9 @@ function modelCard(m) {
     el('p', { textContent: m.summary }),
     m.languages.length ? el('p', { className: 'muted', textContent: `Languages: ${m.languages.map((l) => LANG[l] ?? l).join(', ')}` }) : null,
     el('p', { className: 'muted voice-small' }, 'License: ', el('a', { href: m.source, target: '_blank', rel: 'noopener', textContent: m.license }), ` · ${size(m.size)}`),
+    m.stress ? el('p', { className: 'muted voice-small' },
+      'Russian stress marks: ', el('a', { href: m.stress.source, target: '_blank', rel: 'noopener', textContent: 'adapter' }),
+      ` (${m.stress.license}), ${m.stress.made ? `ready, ${size(m.stress.size)} on the disk` : `takes ${size(m.stress.size)} more from the first text with marks`}.`) : null,
     notes.length ? el('p', { className: 'voice-hint', textContent: notes.join(' ') }) : null,
     el('p', { className: `voice-hint${st.error ? ' is-error' : ' muted'}`, textContent: st.text }),
     track,
@@ -621,11 +674,12 @@ function renderModels() {
   if (!state) return;
   $('models-tts').replaceChildren(...state.models.filter((m) => m.kind === 'tts').map(modelCard));
   $('models-asr').replaceChildren(...state.models.filter((m) => m.kind === 'asr').map(modelCard));
+  $('models-collections').replaceChildren(...state.collections.map(collections.card));
   $('models-dir').textContent = `Models are kept in ${state.models[0]?.dir.replace(/[\\/][^\\/]+[\\/][^\\/]+$/, '') ?? ''}, where other Crealika Desktop services can use them too.`;
   const cards = state.gpu.cards.length ? state.gpu.cards.join(', ') : 'none found';
   $('device-gpu').textContent = state.gpu.real
     ? `Graphics card: ${cards}. Silero runs on it and Kokoro in the background at full precision; the page stays free.`
-    : `No separate graphics card was found (${cards}), so Silero and Kokoro run in this window on the processor.`;
+    : `No separate graphics card was found (${cards}), so Kokoro and Silero run in this window on the processor.`;
   for (const input of document.querySelectorAll('input[name="run-on"]')) input.checked = input.value === state.settings.runOn;
   const r = state.runtime;
   const d = state.download?.id === 'onnxruntime' ? state.download : null;
@@ -745,6 +799,32 @@ $('tr-to-synth').addEventListener('click', () => {
   $('text').value = $('tr-text').value;
   $('text').dispatchEvent(new Event('input'));
   selectTab('synth');
+});
+
+// ---- Voices ----
+
+const collections = createCollections({
+  api, el, option, size, clock, refresh,
+  collections: () => state?.collections ?? [],
+  languageName: (code) => LANG[code] ?? code,
+  onUse: (collection, voice, file) => voicesTab.useClip(collection, voice, file),
+});
+
+const voicesTab = createVoicesTab({
+  api, el, option, clock, engineMissing,
+  models: ttsModels,
+  onBrowse: () => collections.open(),
+  // The Whisper model chosen on the Transcription tab when it is there, else any installed one.
+  transcriber() {
+    const ready = (state?.models ?? []).filter((m) => m.kind === 'asr' && m.ready);
+    if (!ready.length) return { missing: 'To transcribe automatically, install a Whisper model on the Models tab.' };
+    if (!state.engines.whisper?.installed) return { missing: 'To transcribe automatically, install the whisper.cpp engine in Crealika Desktop, Engines.' };
+    return ready.find((m) => m.id === trForm.model) ?? ready[0];
+  },
+  onChanged() {
+    voiceCache.clear();
+    renderVoices();
+  },
 });
 
 // ---- start ----

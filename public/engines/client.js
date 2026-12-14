@@ -100,20 +100,25 @@ export async function runInPage(g, { onEvent, signal }) {
   return true;
 }
 
-/** Any audio file -> 16 kHz mono WAV bytes, decoded by the browser (for transcription). */
-export async function toWav16k(file) {
+/** Any audio file -> mono samples at a rate, decoded by the browser; longer than maxSeconds is refused. */
+export async function decodeMono(file, rate, maxSeconds = Infinity) {
   const ctx = new AudioContext();
   try {
     const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
-    const frames = Math.ceil(decoded.duration * 16000);
-    const offline = new OfflineAudioContext(1, frames, 16000);
+    if (decoded.duration > maxSeconds) throw new Error(`The recording is longer than ${maxSeconds / 60} minutes`);
+    const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
     const source = offline.createBufferSource();
     source.buffer = decoded;
     source.connect(offline.destination);
     source.start();
-    const rendered = await offline.startRendering();
-    return { bytes: encodeWav(rendered.getChannelData(0), 16000), duration: decoded.duration };
+    return (await offline.startRendering()).getChannelData(0);
   } finally {
     ctx.close();
   }
+}
+
+/** Any audio file -> 16 kHz mono WAV bytes (for transcription). */
+export async function toWav16k(file) {
+  const samples = await decodeMono(file, 16000);
+  return { bytes: encodeWav(samples, 16000), duration: samples.length / 16000 };
 }

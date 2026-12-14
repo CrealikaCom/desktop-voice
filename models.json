@@ -1,45 +1,6 @@
 {
   "models": [
     {
-      "id": "silero",
-      "name": "Silero",
-      "kind": "tts",
-      "bundled": true,
-      "runs": "onnx",
-      "languages": [
-        "ru"
-      ],
-      "summary": "Russian speech, 29 voices. Fast on any computer.",
-      "license": "MIT",
-      "source": "https://github.com/snakers4/silero-models",
-      "dir": "silero/5f0446273305",
-      "base": "https://voice.crealika.com/static/silero/5f0446273305/",
-      "files": [
-        ["LICENSE", 1066, "b3b130a47912d0960fad53bb59d125066a191c6091c0aaff889037397c44a946"],
-        ["THIRD_PARTY_NOTICES.md", 1356, "cdf62e247b497cfc40d8fb8fac027da176dd1900be313a53390780915586595b"],
-        ["licenses/onnxruntime.txt", 1073, "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"],
-        ["licenses/silero-cis.txt", 1076, "a27fc071e03323fecda8a6ba416109bf36811801fa0c95e4371cf9105848718d"],
-        ["licenses/silero-stress.txt", 1075, "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"],
-        ["models/acoustic.onnx", 23291891, "808c31555b90c49eb3770f656840e095b6251c28e5616255ef4629e7ecd49ced"],
-        ["models/bert.onnx", 32086026, "05da9d111171bca9cce50e4091729271458fae108bc38ac7ff1d1840009c73f1"],
-        ["models/meta.json", 1851, "9862faa73d491eccc65df5008e1efe241cbbd863aef45b132b7be1222ca12840"],
-        ["models/pitch.json", 1169, "8fd08b6de4aa87f08803b966f69e2c4016237e30df59081305306ff80599b0ad"],
-        ["models/predictor.onnx", 3356527, "36f7314b851290f1679fcd4e9d368fee86a54c81143cd9a2af9026e35daeb599"],
-        ["models/stress.bin", 2811128, "377e383e6467d8d5230fe198ee6cfea50237a75a591323ad39c62c72e292b8c9"],
-        ["models/stress.json", 5972369, "9d33f24f7d3f32d829bb0ad4a6ed84f8da73a707aefb547df1b7aad39785ea18"],
-        ["models/tts-meta.json", 2713, "751c04f816ee3393bee7df91ae134e2dfe339834bdc7d79490f5aff62570a49f"],
-        ["models/vocoder.onnx", 29336232, "8d653d0f34c0a070096f1137d8e29818e31565b1ddbdcdda5c56115ddcacf859"],
-        ["src/numbers.js", 31244, "8001b1b89c40c8e8b84477aa1b5f4716b840220b6ea9de3c87d227a8e9d7a234"],
-        ["src/stress.js", 16995, "7de71de6ea642aaee19f8458b565e2e8b93ee63270fdd59d7a3d0a26aeb66104"],
-        ["src/text.js", 7993, "82bb4937897ec9c6e3f6a98d19ac079f4fc3d46ca205bbb60631ae969e995277"],
-        ["src/tts.js", 4699, "056ac976b5251d43bf15a9e4ddade9154cdacfb2b6d3fc860ebbea965ff36e9d"],
-        ["vendor/ort-wasm-simd-threaded.mjs", 24618, "745eb7c0ce6f18a6aa521971b2877babc7ffb27eecb58ab3bc6e5ef4692672e8"],
-        ["vendor/ort-wasm-simd-threaded.wasm", 11246032, "207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea"],
-        ["vendor/ort.wasm.min.js", 49026, "e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4"],
-        ["voices.json", 1714, "c8537142fcaf428bab60e3f1eb62beb187982be7a1083fbf7f067dd9befbc732"]
-      ]
-    },
-    {
       "id": "kokoro",
       "name": "Kokoro",
       "kind": "tts",
@@ -138,6 +99,45 @@
       "gpuModel": "kokoro-fp32"
     },
     {
+      "id": "silero",
+      "name": "Silero",
+      "kind": "tts",
+      "bundled": true,
+      "runs": "onnx",
+      "languages": [
+        "ru"
+      ],
+      "summary": "Russian speech, 29 voices. Fast on any computer.",
+      "license": "MIT",
+      "source": "https://github.com/snakers4/silero-models",
+      "dir": "silero/5f0446273305",
+      "base": "https://voice.crealika.com/static/silero/5f0446273305/",
+      "files": [
+        ["LICENSE", 1066, "b3b130a47912d0960fad53bb59d125066a191c6091c0aaff889037397c44a946"],
+        ["THIRD_PARTY_NOTICES.md", 1356, "cdf62e247b497cfc40d8fb8fac027da176dd1900be313a53390780915586595b"],
+        ["licenses/onnxruntime.txt", 1073, "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"],
+        ["licenses/silero-cis.txt", 1076, "a27fc071e03323fecda8a6ba416109bf36811801fa0c95e4371cf9105848718d"],
+        ["licenses/silero-stress.txt", 1075, "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"],
+        ["models/acoustic.onnx", 23291891, "808c31555b90c49eb3770f656840e095b6251c28e5616255ef4629e7ecd49ced"],
+        ["models/bert.onnx", 32086026, "05da9d111171bca9cce50e4091729271458fae108bc38ac7ff1d1840009c73f1"],
+        ["models/meta.json", 1851, "9862faa73d491eccc65df5008e1efe241cbbd863aef45b132b7be1222ca12840"],
+        ["models/pitch.json", 1169, "8fd08b6de4aa87f08803b966f69e2c4016237e30df59081305306ff80599b0ad"],
+        ["models/predictor.onnx", 3356527, "36f7314b851290f1679fcd4e9d368fee86a54c81143cd9a2af9026e35daeb599"],
+        ["models/stress.bin", 2811128, "377e383e6467d8d5230fe198ee6cfea50237a75a591323ad39c62c72e292b8c9"],
+        ["models/stress.json", 5972369, "9d33f24f7d3f32d829bb0ad4a6ed84f8da73a707aefb547df1b7aad39785ea18"],
+        ["models/tts-meta.json", 2713, "751c04f816ee3393bee7df91ae134e2dfe339834bdc7d79490f5aff62570a49f"],
+        ["models/vocoder.onnx", 29336232, "8d653d0f34c0a070096f1137d8e29818e31565b1ddbdcdda5c56115ddcacf859"],
+        ["src/numbers.js", 31244, "8001b1b89c40c8e8b84477aa1b5f4716b840220b6ea9de3c87d227a8e9d7a234"],
+        ["src/stress.js", 16995, "7de71de6ea642aaee19f8458b565e2e8b93ee63270fdd59d7a3d0a26aeb66104"],
+        ["src/text.js", 7993, "82bb4937897ec9c6e3f6a98d19ac079f4fc3d46ca205bbb60631ae969e995277"],
+        ["src/tts.js", 4699, "056ac976b5251d43bf15a9e4ddade9154cdacfb2b6d3fc860ebbea965ff36e9d"],
+        ["vendor/ort-wasm-simd-threaded.mjs", 24618, "745eb7c0ce6f18a6aa521971b2877babc7ffb27eecb58ab3bc6e5ef4692672e8"],
+        ["vendor/ort-wasm-simd-threaded.wasm", 11246032, "207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea"],
+        ["vendor/ort.wasm.min.js", 49026, "e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4"],
+        ["voices.json", 1714, "c8537142fcaf428bab60e3f1eb62beb187982be7a1083fbf7f067dd9befbc732"]
+      ]
+    },
+    {
       "id": "kokoro-fp32",
       "name": "Kokoro full precision",
       "kind": "addon",
@@ -158,16 +158,16 @@
       "runs": "audio",
       "family": "qwen3_tts",
       "languages": [
-        "ru",
-        "en",
         "zh",
+        "en",
         "ja",
         "ko",
         "de",
         "fr",
+        "ru",
+        "pt",
         "es",
-        "it",
-        "pt"
+        "it"
       ],
       "summary": "Expressive speech in ten languages with nine built-in voices. Needs a graphics card for comfortable speed.",
       "license": "Apache-2.0",
@@ -187,6 +187,64 @@
         { "id": "aiden", "name": "Aiden", "gender": "male" },
         { "id": "ono_anna", "name": "Ono Anna", "gender": "female" },
         { "id": "sohee", "name": "Sohee", "gender": "female" }
+      ],
+      "stress": {
+        "adapter": "qwen3-tts-ru-stress",
+        "file": "qwen3-tts-12hz-1.7b-customvoice-ru-stress-q8_0.gguf",
+        "size": 2817055200,
+        "sha256": "750a0a957a20797c8b0da9c2e1726fe60a85b854ed84c93f3b33de5e916cbb33",
+        "prefix": "model_weights/talker.model.",
+        "scale": 2
+      }
+    },
+    {
+      "id": "qwen3-tts-base",
+      "name": "Qwen3-TTS Base",
+      "kind": "tts",
+      "runs": "audio",
+      "family": "qwen3_tts",
+      "languages": [
+        "zh",
+        "en",
+        "ja",
+        "ko",
+        "de",
+        "fr",
+        "ru",
+        "pt",
+        "es",
+        "it"
+      ],
+      "summary": "Reads with voices made from your own recordings, in ten languages. Has no voices of its own.",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "dir": "audio/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+      "base": "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/dac3915042a8ddfbb79f87b108214fda57e4b753/Qwen3-TTS-12Hz-1.7B-Base-GGUF/",
+      "files": [
+        ["qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", 2695186240, "92641a8022d521efd79a5db45e952589b3f2b781680f9abfcf26f075d37b86c6"]
+      ],
+      "cloning": true,
+      "stress": {
+        "adapter": "qwen3-tts-ru-stress",
+        "file": "qwen3-tts-12hz-1.7b-base-ru-stress-q8_0.gguf",
+        "size": 2695186240,
+        "sha256": "87d06e3dbb4016a9ed59d342b8088c873fc14cb381677863dd688c1bceb47c0c",
+        "prefix": "model_weights/talker.model.",
+        "scale": 2
+      }
+    },
+    {
+      "id": "qwen3-tts-ru-stress",
+      "name": "Qwen3-TTS Russian stress adapter",
+      "kind": "addon",
+      "runs": "audio",
+      "summary": "Teaches Qwen3-TTS to follow stress marks in Russian text.",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf",
+      "dir": "audio/Qwen3-TTS-12Hz-1.7B-RU-Stress",
+      "base": "https://huggingface.co/siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf/resolve/c16b3af3db3095120efc1ebb73f6522442bcb3b1/lora/",
+      "files": [
+        ["adapter.safetensors", 34908456, "88a94c0fbe85800d309f94bb9c28d698bf9c86d9494617b6cf4dd996cc13648b"]
       ]
     },
     {
@@ -205,7 +263,9 @@
       "files": [
         ["higgs-audio-v3-tts-4b-q8_0.gguf", 5095359136, "cfa5cc01adcd199dfcf1baf0f610aa474cda83418fd1802aa6defa82d956a0e4"]
       ],
-      "voiceDir": "voices/higgs"
+      "voiceDir": "voices/higgs",
+      "cloning": true,
+      "controlTags": true
     },
     {
       "id": "whisper-base",
@@ -234,6 +294,40 @@
       "files": [
         ["ggml-large-v3-turbo-q5_0.bin", 574041195, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"]
       ]
+    }
+  ],
+  "collections": [
+    {
+      "id": "librivox-characters",
+      "name": "LibriVox Character Voices",
+      "summary": "Short clips of volunteers acting parts in plays and novels, with descriptions and exact transcripts.",
+      "languages": ["en"],
+      "license": "CC0 1.0 and CC BY 4.0",
+      "source": "https://huggingface.co/datasets/RPGForgeAI/librivox-character-voices",
+      "notice": "Not for passing off a voice as the real person.",
+      "format": "librivox",
+      "folder": "librivox-character-voices",
+      "repo": "RPGForgeAI/librivox-character-voices",
+      "revision": "f28183581e7e53a6a6204863a84ee66ad6c0e71e",
+      "digest": "375e9597cb6901c90bab2062fabb7fa0925049eddf1942f3f0bf72b3c44168a2",
+      "count": 3713,
+      "size": 3248793134
+    },
+    {
+      "id": "russia-voices",
+      "name": "Russian voices",
+      "summary": "Voice actors, a few minutes of separate lines each.",
+      "languages": ["ru"],
+      "license": "Apache-2.0, as its author states",
+      "source": "https://huggingface.co/datasets/Slait/russia_voices",
+      "notice": "For evaluation purposes only. Recordings of real actors; the author does not vouch for the rights to their voices. Use a voice only with the permission of its owner.",
+      "format": "actors",
+      "folder": "russia_voices",
+      "repo": "Slait/russia_voices",
+      "revision": "215d799f529bfe8815063064246b5c09e4b380d6",
+      "digest": "45cabf52798cca0fd5dd3c2f963c2b391b4323e79acd68a2bfc5741a32e4017f",
+      "count": 743,
+      "size": 3136339411
     }
   ],
   "runtime": {

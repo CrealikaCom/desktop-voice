@@ -100,6 +100,12 @@ export function resample(x, ratio) {
 export const SPEED = Object.freeze({ min: 0.5, max: 2, step: 0.05 });
 export const PITCH = Object.freeze({ min: -6, max: 6, step: 0.5 });
 
+// Fine tuning saved with a custom voice. Its speed is a scale around 0: +1.5 is 1.5 times faster, -1.5 is
+// 1.5 times slower. Independent of the pitch, and applied on top of the speed and pitch of a text.
+export const VOICE_SPEED = Object.freeze({ min: -1.5, max: 1.5, step: 0.05 });
+export const VOICE_PITCH = Object.freeze({ min: -6, max: 6, step: 0.1 });
+export const speedFactor = (v) => 1.5 ** (v / 1.5);
+
 /** Valid speed (0.5 to 2) and pitch (-6 to +6 semitones) from a request, or the defaults. */
 export function voiceSettings({ speed, pitch } = {}) {
   const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);

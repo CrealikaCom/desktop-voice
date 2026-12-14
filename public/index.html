@@ -32,7 +32,12 @@
             <button id="text-file" class="cr-button" type="button">Open a text file</button>
             <input id="text-file-input" type="file" accept=".txt,text/plain" hidden>
             <button id="text-clear" class="cr-button" type="button">Clear</button>
+            <span id="text-stress"></span>
           </div>
+          <details id="text-tags" class="voice-tags" hidden>
+            <summary>Tags for emotion, delivery, pauses and sounds</summary>
+            <p class="voice-hint muted">Click a tag to insert it at the cursor, or type &lt;| in the text. Emotion, style and delivery go to the start of a sentence and apply to that sentence; pauses and sounds go where they should be heard.</p>
+          </details>
         </div>
 
         <div class="voice-pair">
@@ -46,6 +51,7 @@
           </div>
         </div>
         <p id="model-note" class="voice-hint muted"></p>
+        <p id="stress-note" class="voice-hint" hidden></p>
 
         <div id="speed-slot"></div>
         <div id="pitch-slot"></div>
@@ -88,10 +94,82 @@
     </section>
 
     <section id="panel-voices" class="voice-voices" role="tabpanel" aria-labelledby="tab-voices" hidden>
-      <div class="voice-panel voice-soon">
-        <h2>Your voices</h2>
-        <p class="muted">Soon you will keep your own voices here: a model, a voice, speed and pitch saved together under one name, and later voices made from your own recordings.</p>
-        <p class="muted">For now pick a model and a voice on the Synthesis tab; speed and pitch apply to each text you read.</p>
+      <div class="voice-panel voice-form">
+        <div class="cr-field">
+          <label for="cv-model">Model</label>
+          <select id="cv-model" class="cr-input"></select>
+        </div>
+        <p id="cv-note" class="voice-hint muted"></p>
+      </div>
+      <div id="cv-custom" class="voice-custom" hidden>
+        <form id="cv-form" class="voice-panel voice-form" novalidate>
+          <h2 id="cv-title">Add a voice</h2>
+          <div class="voice-pair">
+            <div class="cr-field">
+              <label for="cv-name">Character name</label>
+              <input id="cv-name" class="cr-input" type="text" maxlength="60" autocomplete="off">
+            </div>
+            <div class="cr-field">
+              <label for="cv-gender">Gender</label>
+              <select id="cv-gender" class="cr-input">
+                <option value="">Choose</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </select>
+            </div>
+          </div>
+          <div id="cv-drop"></div>
+          <div class="voice-row">
+            <button id="cv-browse" class="cr-button" type="button">Choose from a voice collection</button>
+            <span class="voice-hint muted">Ready recordings to browse and listen to.</span>
+          </div>
+          <p id="cv-file" class="voice-hint muted"></p>
+          <div id="cv-audio" class="voice-form" hidden>
+            <div id="cv-wave"></div>
+            <div class="voice-row">
+              <label class="voice-time">From <input id="cv-start" class="cr-input" type="number" min="0" step="0.05"> s</label>
+              <label class="voice-time">to <input id="cv-end" class="cr-input" type="number" min="0" step="0.05"> s</label>
+              <span id="cv-length" class="voice-hint muted"></span>
+              <button id="cv-listen" class="cr-button" type="button">Listen to the chosen part</button>
+            </div>
+            <label class="voice-check"><input id="cv-normalize" type="checkbox"> <span>Normalize the loudness</span></label>
+            <div id="cv-loudness"></div>
+            <p id="cv-loudness-note" class="voice-hint muted"></p>
+          </div>
+          <div class="cr-field">
+            <div class="voice-label-row">
+              <label class="cr-label" for="cv-transcript">What is said in the chosen part</label>
+              <button id="cv-transcribe" class="voice-link" type="button">Transcribe</button>
+            </div>
+            <textarea id="cv-transcript" class="cr-input" rows="3" maxlength="2000"></textarea>
+            <p id="cv-transcribe-note" class="voice-hint muted"></p>
+          </div>
+          <div class="voice-pair">
+            <div id="cv-speed"></div>
+            <div id="cv-pitch"></div>
+          </div>
+          <div class="voice-label-row">
+            <span class="voice-hint muted">Applied to everything this voice reads.</span>
+            <button id="cv-tune-reset" class="voice-link" type="button">Normal speed and pitch</button>
+          </div>
+          <div class="cr-field">
+            <label for="cv-demo">Text for the demo</label>
+            <textarea id="cv-demo" class="cr-input" rows="3" maxlength="500"></textarea>
+            <div id="cv-stress" class="voice-row"></div>
+          </div>
+          <p class="voice-hint muted">Use only voices you have permission to copy.</p>
+          <div class="voice-row">
+            <button id="cv-save" class="cr-button cr-button-primary" type="submit">Create voice</button>
+            <button id="cv-cancel" class="cr-button" type="button" hidden>Cancel</button>
+            <button id="cv-delete" class="cr-button cr-button-danger" type="button" hidden>Delete voice</button>
+          </div>
+          <p id="cv-error" class="voice-error" role="alert"></p>
+        </form>
+        <section class="voice-custom-list">
+          <h2>Your voices</h2>
+          <p id="cv-empty" class="muted">No voices yet. The ones you create appear here and in the voice list on the Synthesis tab.</p>
+          <ul id="cv-list" class="voice-list"></ul>
+        </section>
       </div>
     </section>
 
@@ -100,7 +178,7 @@
         <h2>Where speech is made</h2>
         <p id="device-gpu" class="muted"></p>
         <fieldset class="voice-choice">
-          <legend class="cr-label">Silero and Kokoro run</legend>
+          <legend class="cr-label">Kokoro and Silero run</legend>
           <label><input type="radio" name="run-on" value="auto"> <span>Automatically</span></label>
           <label><input type="radio" name="run-on" value="gpu"> <span>On the graphics card</span></label>
           <label><input type="radio" name="run-on" value="window"> <span>In this window, on the processor</span></label>
@@ -109,6 +187,9 @@
       </div>
       <h2 class="voice-section">Speech</h2>
       <ul id="models-tts" class="voice-model-list"></ul>
+      <h2 class="voice-section">Voice collections</h2>
+      <p class="muted">Recordings to make your own voices from, on the Voices tab.</p>
+      <ul id="models-collections" class="voice-model-list"></ul>
       <h2 class="voice-section">Transcription</h2>
       <ul id="models-asr" class="voice-model-list"></ul>
       <p id="models-dir" class="muted"></p>
@@ -151,5 +232,46 @@
       </section>
     </section>
   </main>
+
+  <dialog id="vc-dialog" class="cr-dialog voice-browser" aria-labelledby="vc-title">
+    <h2 id="vc-title" class="cr-dialog-title">Voice collections</h2>
+    <div class="cr-field">
+      <label for="vc-collection">Collection</label>
+      <select id="vc-collection" class="cr-input"></select>
+    </div>
+    <p id="vc-notice" class="voice-hint"></p>
+    <div id="vc-state" class="voice-browser-state"></div>
+    <div id="vc-filters" class="voice-filters">
+      <div class="cr-field voice-filter-search">
+        <label for="vc-search">Search</label>
+        <input id="vc-search" class="cr-input" type="search" maxlength="200" autocomplete="off" placeholder="Name or how it sounds">
+      </div>
+      <div class="cr-field">
+        <label for="vc-gender">Gender</label>
+        <select id="vc-gender" class="cr-input">
+          <option value="">Any gender</option>
+          <option value="female">Female</option>
+          <option value="male">Male</option>
+        </select>
+      </div>
+      <div class="cr-field">
+        <label for="vc-age">Age</label>
+        <select id="vc-age" class="cr-input"></select>
+      </div>
+      <div class="cr-field">
+        <label for="vc-delivery">Delivery</label>
+        <select id="vc-delivery" class="cr-input"></select>
+      </div>
+    </div>
+    <p id="vc-count" class="muted voice-small" role="status"></p>
+    <div class="voice-clips">
+      <ul id="vc-list"></ul>
+      <p id="vc-empty" class="muted" hidden></p>
+      <button id="vc-more" class="cr-button" type="button" hidden>Show more</button>
+    </div>
+    <div class="cr-dialog-actions">
+      <button id="vc-close" class="cr-button" type="button">Close</button>
+    </div>
+  </dialog>
 </body>
 </html>

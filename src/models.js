@@ -14,7 +14,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const ID_RE = /^[a-z0-9][a-z0-9.-]{0,63}$/;
-// addon: files a model needs only on the backend path (not listed on the Models tab).
+// addon: files that only add to a model (not listed on the Models tab).
 const KINDS = new Set(['tts', 'asr', 'addon', 'runtime']);
 const RUNS = new Set(['onnx', 'audio', 'whisper']);
 
@@ -62,6 +62,11 @@ export function validateCatalog(catalog) {
     ids.add(m.id);
   }
   if (!ids.size) throw new Error('models: no models');
+  // The variant of a model that follows stress marks (stress-models.js).
+  for (const { id, stress } of catalog.models) {
+    if (!stress) continue;
+    if (!ids.has(stress.adapter) || !safeRel(stress.file) || !(stress.size > 0) || !/^[0-9a-f]{64}$/.test(stress.sha256 ?? '')) throw new Error(`models: ${id} has a damaged stress entry`);
+  }
   if (catalog.runtime) validateItem(catalog.runtime, 'runtime');
   return catalog;
 }
@@ -296,6 +301,19 @@ export function createModels({ catalog, roots, stateFile, fetch = globalThis.fet
       errors.delete(id);
       queue.push(id);
       next();
+    },
+
+    // Resolves once the item is on disk; downloads it when it is not.
+    async fetch(id, { signal } = {}) {
+      const m = item(id);
+      if ((await missing(m)).length === 0) return;
+      this.download(id);
+      const stopped = signal && new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      while (job?.id === id || queue.includes(id)) {
+        await Promise.race([job?.done ?? Promise.resolve(), ...(stopped ? [stopped] : [])]);
+        signal?.throwIfAborted();
+      }
+      if ((await missing(m)).length) throw new ModelsError('download_failed', errors.get(id) ?? `${m.name ?? id} was not downloaded`);
     },
 
     // Stops the download of this item (or takes it off the queue); its .part file stays for later.

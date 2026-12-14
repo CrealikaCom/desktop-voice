@@ -52,7 +52,7 @@ const catalog = () => ({
 test('the shipped catalog is valid and pins every file', async () => {
   const c = validateCatalog(JSON.parse(await fs.readFile(path.join(root, 'models.json'), 'utf8')));
   const ids = c.models.map((m) => m.id);
-  for (const id of ['silero', 'kokoro', 'qwen3-tts', 'higgs-audio-v3', 'whisper-base']) assert.ok(ids.includes(id), id);
+  for (const id of ['silero', 'kokoro', 'qwen3-tts', 'qwen3-tts-base', 'higgs-audio-v3', 'whisper-base']) assert.ok(ids.includes(id), id);
   assert.ok(c.models.filter((m) => m.bundled).every((m) => m.runs === 'onnx'));
   assert.ok(c.models.find((m) => m.id === 'kokoro').files.some(([f]) => f === 'models/model_q8.onnx'));
   assert.ok(c.runtime.files.every(([f]) => f.endsWith('.tgz')));

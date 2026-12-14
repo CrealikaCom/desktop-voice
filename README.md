@@ -10,9 +10,10 @@ audio or video file (or a result from History) into text and subtitles with Whis
 
 | Model | Languages | Voices | Runs on | Size |
 | --- | --- | --- | --- | --- |
-| [Silero](https://github.com/snakers4/silero-models) v5 CIS base, with Silero Stress | Russian | 29 | this window, or the graphics card | 108 MB, included |
 | [faster-kokoro](https://github.com/akinvox/faster-kokoro): [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) with a distilled mel head and the [Vocos](https://github.com/gemelo-ai/vocos) vocoder | English | 28 American and British | this window, or the backend | about 200 MB, included |
+| [Silero](https://github.com/snakers4/silero-models) v5 CIS base, with Silero Stress | Russian | 29 | this window, or the graphics card | 108 MB, included |
 | [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), Q8_0 GGUF | 10 languages | 9 built-in | the shared audio.cpp engine | 2.8 GB, optional |
+| [Qwen3-TTS 1.7B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), Q8_0 GGUF | 10 languages | your own (see below) | the shared audio.cpp engine | 2.7 GB, optional |
 | [Higgs Audio v3 TTS 4B](https://huggingface.co/bosonai/higgs-tts-3-4b), Q8_0 GGUF | more than 100 | 4 (see below) | the shared audio.cpp engine | 5.1 GB, optional |
 | [Whisper](https://github.com/openai/whisper) Base and Large v3 Turbo, ggml | many | — | the shared whisper.cpp engine | 82 MB / 574 MB, optional |
 
@@ -54,9 +55,23 @@ full file has 0.15 s between sentences and 0.7 s between paragraphs.
 - Silero gets its numbers written out and stress marks on every word (Silero Stress).
 - Kokoro gets phonemes from a JavaScript port of misaki, with the voice's accent.
 - For Russian text Higgs gets a stress mark (U+0301) only on homographs, chosen by Silero Stress in
-  context. Qwen3-TTS gets the right homograph form and the letter yo from the same step, but without the
-  marks: it reads words with stress marks wrongly. The language hint of Qwen3-TTS is detected per
-  sentence.
+  context, and on the words you mark. Qwen3-TTS gets the right homograph form and the letter yo from the
+  same step. The language hint of Qwen3-TTS is detected per sentence.
+
+You can set the stress of a Russian word yourself, one mark in a word: put the cursor after the vowel and
+click Stress mark under the text, or type U+0301 after the vowel or `+` before it.
+
+Qwen3-TTS itself reads words with stress marks wrongly. So a text with at least one mark is read with a
+variant of the model that follows them: the same file with the
+[Russian stress adapter](https://huggingface.co/siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf) (LoRA, 35 MB,
+Apache-2.0; its author notes that a part of the training texts comes from a set without a declared license)
+merged into it. The service makes this file when the first such text is read, which takes under a minute and
+as much disk space as the model (`src/lora.js`; the result is checked against a pinned SHA-256). A text
+without marks is read with the original model, and the marks of homographs are left out.
+
+In our check on 30 words, each read by several voices, the stress was heard where the mark is in 90% of the
+readings with Qwen3-TTS Base (68% without the adapter) and in 78% with the built-in voices of Qwen3-TTS (60%):
+the adapter was trained for Base. Higgs followed the mark in 90%.
 
 Speed (×0.5 to ×2) is native for Silero and Kokoro. Pitch (−6 to +6 semitones), and speed for Qwen3-TTS
 and Higgs, are applied afterwards (`public/audio/dsp.js`: WSOLA time stretching and windowed-sinc
@@ -64,10 +79,58 @@ resampling), so every model gets the same controls.
 
 ### Voices
 
-Qwen3-TTS has nine built-in voices. Higgs has no built-in voices: it needs a reference recording with
+Qwen3-TTS CustomVoice has nine built-in voices and, despite its name, cannot copy a voice; Qwen3-TTS Base
+has none and reads only with voices you make from recordings. Higgs has no built-in voices: it needs a reference recording with
 its transcript. The four in `voices/higgs/` were synthesized once with Qwen3-TTS CustomVoice voices
 (Vivian and Ryan reading Russian, Serena and Aiden reading English), so they carry no third-party
-recordings. The Voices tab, for voices of your own, is coming.
+recordings.
+
+On the Voices tab you make voices of your own from a recording, for the models with `"cloning": true` in
+`models.json`: now Qwen3-TTS Base and Higgs. A voice belongs to the model it was made for. Silero, Kokoro
+and Qwen3-TTS CustomVoice do not support them.
+
+- The page decodes the file (up to 10 minutes) and keeps it as 24 kHz mono. You choose a part of 1 to 30
+  seconds on the waveform; the model hears only that part.
+- The loudness of the whole recording can be brought to a chosen level (LUFS, ITU-R BS.1770); peaks stay
+  under -1 dBFS.
+- The model also needs the transcript of the part: typed in, or written by an installed Whisper model.
+- Speed and pitch are tuned separately from each other and are saved with the voice, on top of the speed
+  and pitch of a text. The speed scale goes from -1.5 (1.5 times slower) to +1.5 (1.5 times faster).
+- The voice reads a demo text once it is saved. Changing only the name, gender, speed or pitch does not
+  run the model again.
+
+A custom voice is a folder `<home>/data/voice/voices/<id>/`; deleting the voice deletes its recording too.
+
+#### Voice collections
+
+Instead of a file of your own you can take a recording from a public collection. They are downloaded on the
+Models tab, whole, into `<home>/models/voices/`:
+
+| Collection | Language | Voices | Size | License |
+| --- | --- | --- | --- | --- |
+| [LibriVox Character Voices](https://huggingface.co/datasets/RPGForgeAI/librivox-character-voices) | English | 3713 | 3.2 GB | CC0 1.0, a part CC BY 4.0 |
+| [Russian voices](https://huggingface.co/datasets/Slait/russia_voices) | Russian | 743 | 3.1 GB | Apache-2.0, as its author states |
+
+**The Russian set is for evaluation purposes only.** It has recordings of real, named voice actors, and its
+author does not vouch for the rights to their voices: use a voice only with the permission of its owner. The author of the LibriVox set asks not to
+pass off a voice as the real person.
+
+"Choose from a voice collection" on the Voices tab opens the list: search by name or description, filters, a
+button to listen. "Use" puts the recording, the name and the gender into the form. The LibriVox clips come with
+their exact transcript; of a long Russian recording the first phrases up to a pause are chosen, Whisper hears
+which part of the known text they are, and you can move the selection as usual.
+
+`models.json` pins the revision of each set and a digest of its file listing; every file is checked against
+the listing. A download can be paused, and what has already arrived can be browsed. Hugging Face limits the
+number of files per minute, so the download sometimes waits and goes on by itself.
+
+### Control tags
+
+Higgs understands 43 tags like `<|emotion:sadness|>`, `<|prosody:pause|>` or `<|sfx:laughter|>Haha` in the
+text. With Higgs chosen, the Synthesis tab lists them under the text (a click inserts one at the cursor) and
+suggests them while `<|` is being typed. Emotion, style and delivery go to the start of a sentence and apply
+to that sentence; a sentence that is split because of its length keeps them on every part. Other models get
+the text without the tags.
 
 ### Transcription
 
@@ -83,6 +146,7 @@ window (page) ── Web Workers: Silero, Kokoro (ONNX Runtime Web), speed and p
 backend (server.js) ── onnxruntime-node: Silero, Kokoro
    ├─ host API: session, preferences, engines (audio.cpp, whisper.cpp)
    ├─ <home>/data/voice/generations/<id>/  one WAV per sentence + generation.json
+   ├─ <home>/data/voice/voices/<id>/       a custom voice: recording, reference, demo + voice.json
    ├─ <home>/output/voice/<id>.wav          the full result
    └─ media library: the full WAV, through its public address with a token issued for it
 ```
@@ -95,13 +159,16 @@ backend keeps the engines' addresses and keys and never passes them to the page.
 
 ```
 crealika-service.json   manifest: id, version, runtime, entry, engines
-models.json             model files (URL, size, SHA-256), voices of the GGUF models, the ONNX Runtime packages
+models.json             model files (URL, size, SHA-256), voice collections, voices of the GGUF models, the ONNX Runtime packages
 server.js               service HTTP server: page, model files for the page, /api/...
 src/models.js           which files are on disk, downloading and checking them, one at a time
+src/collections.js      voice collections: downloading, checking, search (collection-readers.js: their formats)
+src/stress-models.js    the variant of Qwen3-TTS that follows stress marks, made with src/lora.js
 src/runtime.js          onnxruntime-node: unpacking and loading, graphics card providers
 src/gpu.js              is there a real graphics card
 src/onnx-engines.js     Silero and Kokoro on onnxruntime-node
 src/audiocpp.js         Qwen3-TTS and Higgs on the audio.cpp engine
+src/custom-voices.js    custom voices: the recording, the reference the model hears, the demo
 src/synth.js            one interface for the speech models, voices, stress for the GGUF models
 src/generations.js      generations: sentences, the full file, History, the backend runner
 src/transcribe.js       transcription on the whisper.cpp engine

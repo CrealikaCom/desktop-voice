@@ -1,4 +1,4 @@
-// Speech models on the backend: one interface for the four of them.
+// Speech models on the backend: one interface for all of them.
 //
 //   const engine = await synth.engine(modelId);
 //   const prepared = await engine.prepare(text, voice);        // what the model reads
@@ -9,7 +9,10 @@
 // pitch, and speed for the others, are applied afterwards (public/audio/dsp.js).
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { speedFactor } from '../public/audio/dsp.js';
 import { cyrillicRatio } from '../public/text/sentences.js';
+import { normalizeStress, stripStress } from '../public/text/stress.js';
+import { mapOutsideTags } from '../public/text/tags.js';
 import { QWEN_LANGUAGES } from './audiocpp.js';
 import { createKokoro, createSilero, SAMPLE_RATE } from './onnx-engines.js';
 import { gpuProviders } from './runtime.js';
@@ -40,9 +43,10 @@ export async function higgsVoices(dir) {
 
 /**
  * catalog: models.json; models: the models store; runtime: onnxruntime-node loader; audio: audio.cpp
- * client; prefersGpu(): whether to put Silero and Kokoro on the graphics card; higgsDir: Higgs voices.
+ * client; prefersGpu(): whether to put Silero and Kokoro on the graphics card; higgsDir: Higgs voices;
+ * customVoices: createCustomVoices(); stressModels: createStressModels().
  */
-export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgsDir }) {
+export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgsDir, customVoices, stressModels }) {
   const byId = new Map(catalog.models.map((m) => [m.id, m]));
   const cache = new Map();
   let ort = null;
@@ -89,20 +93,40 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
     return cache.get(key);
   }
 
-  // Russian text gets stress marks on homographs only (U+0301), the rest as is.
-  async function homographs(text) {
+  // Russian text gets stress marks on homographs (U+0301) next to the ones it has, the rest as is.
+  async function homographs(source) {
+    const text = await mapOutsideTags(source, normalizeStress);
     if (cyrillicRatio(text) < 0.6) return text;
     if (!(await models.ready('silero')) || !(await runtime.ready())) return text;
-    return (await silero(false)).homographs(text);
+    const stress = await silero(false);
+    return mapOutsideTags(text, async (s) => normalizeStress(await stress.homographs(s)));
   }
 
   const languageOf = (text) => (cyrillicRatio(text) >= 0.6 ? 'ru' : /\p{Script=Latin}/u.test(text) ? 'en' : null);
   const fileOf = (m) => `${m.dir.slice('audio/'.length)}/${m.files[0][0]}`;
 
+  // Voices given to a model as a recording with its transcript: the included ones and the user's own.
+  async function clonedVoices(id, included = []) {
+    const custom = await customVoices.list(id);
+    const voices = [...included, ...custom.map((v) => ({ id: v.id, text: v.transcript, file: customVoices.file(v.id, 'reference') }))];
+    return {
+      reference(voice) {
+        const v = voices.find((x) => x.id === voice);
+        if (!v) throw new SynthError('unknown_voice', voice.startsWith('custom-') ? 'This voice was deleted' : `unknown voice ${voice}`);
+        return { voice_ref: { type: 'path', path: v.file }, reference_text: v.text };
+      },
+      // Speed and pitch saved with a custom voice, on top of the ones of the text.
+      tuning(voice) {
+        const v = custom.find((x) => x.id === voice);
+        return v ? { speed: speedFactor(v.speed), pitch: v.pitch } : null;
+      },
+    };
+  }
+
   return {
     languageOf,
 
-    /** Voices of a model: [{id, name, gender, language?}]. */
+    /** Voices of a model: [{id, name, gender, language?, custom?}]; the user's own ones come last. */
     async voices(id) {
       const m = model(id);
       if (id === 'silero') {
@@ -111,11 +135,18 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
         return list.map(([vid, , gender]) => ({ id: vid, name: sileroName(vid), gender, language: 'ru' }));
       }
       if (id === 'kokoro') return m.voices.map((vid) => kokoroVoice(vid));
-      if (id === 'higgs-audio-v3') return (await higgsVoices(higgsDir)).map(({ id: vid, name, gender, language }) => ({ id: vid, name, gender, language }));
-      return m.voices.map((v) => ({ ...v }));
+      const own = m.cloning ? (await customVoices.list(id)).map(({ id: vid, name, gender }) => ({ id: vid, name, gender, custom: true })) : [];
+      if (id === 'higgs-audio-v3') {
+        return [...(await higgsVoices(higgsDir)).map(({ id: vid, name, gender, language }) => ({ id: vid, name, gender, language })), ...own];
+      }
+      return [...(m.voices ?? []).map((v) => ({ ...v })), ...own];
     },
 
-    async engine(id) {
+    /**
+     * stress: the text has stress marks. Qwen3-TTS then reads all of it with the variant of the model that
+     * follows them, made on the first use (onMake is called); signal stops that.
+     */
+    async engine(id, { stress = false, signal: stop, onMake } = {}) {
       const m = model(id);
       await needReady(id);
       if (id === 'silero' || id === 'kokoro') {
@@ -129,43 +160,37 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
           },
         };
       }
-      if (id === 'qwen3-tts') {
+      if (id === 'qwen3-tts' || id === 'qwen3-tts-base') {
+        const cloned = m.cloning ? await clonedVoices(id) : null;
+        const marks = stress && Boolean(stressModels?.has(id));
+        const file = marks ? await stressModels.file(id, { signal: stop, onMake }) : fileOf(m);
         return {
           nativeSpeed: false,
-          // Homographs are resolved by Silero Stress (the right form, the letter yo), but the marks are dropped:
-          // Qwen3-TTS reads words with U+0301 or "+" wrongly.
-          prepare: async (text) => (await homographs(text)).replaceAll('\u0301', ''),
+          tuning: cloned?.tuning,
+          // Homographs are resolved by Silero Stress (the right form, the letter yo). The model itself reads
+          // words with stress marks wrongly, so without the variant that knows them they are dropped.
+          prepare: async (text) => (marks ? homographs(text) : stripStress(await homographs(text))),
           async synthesize(prepared, voice, _settings, { signal } = {}) {
+            // The language as a code, or auto.
+            const language = QWEN_LANGUAGES.includes(languageOf(prepared)) ? languageOf(prepared) : 'auto';
+            // Base takes a reference recording, CustomVoice one of its presets by options.voice_id.
+            if (cloned) return audio.speech(file, prepared, { ...cloned.reference(voice), seed: QWEN_SEED, options: { language } }, { signal });
             if (!m.voices.some((v) => v.id === voice)) throw new SynthError('unknown_voice', `unknown voice ${voice}`);
-            // A CustomVoice preset by options.voice_id; the language as a code, or auto.
-            return audio.speech(fileOf(m), prepared, {
-              seed: QWEN_SEED,
-              options: { voice_id: voice, language: QWEN_LANGUAGES.includes(languageOf(prepared)) ? languageOf(prepared) : 'auto' },
-            }, { signal });
+            return audio.speech(file, prepared, { seed: QWEN_SEED, options: { voice_id: voice, language } }, { signal });
           },
         };
       }
       if (id === 'higgs-audio-v3') {
-        const voices = await higgsVoices(higgsDir);
+        const cloned = await clonedVoices(id, await higgsVoices(higgsDir));
         return {
           nativeSpeed: false,
+          tuning: cloned.tuning,
           prepare: (text) => homographs(text),
-          async synthesize(prepared, voice, _settings, { signal } = {}) {
-            const v = voices.find((x) => x.id === voice);
-            if (!v) throw new SynthError('unknown_voice', `unknown voice ${voice}`);
-            return audio.speech(fileOf(m), prepared, {
-              voice_ref: { type: 'path', path: v.file },
-              reference_text: v.text,
-              seed: HIGGS_SEED,
-            }, { signal });
-          },
+          synthesize: async (prepared, voice, _settings, { signal } = {}) => audio.speech(fileOf(m), prepared, { ...cloned.reference(voice), seed: HIGGS_SEED }, { signal }),
         };
       }
       throw new SynthError('unknown_model', `no engine for ${id}`);
     },
-
-    // Model file paths inside models/audio, for releasing the engine.
-    audioFile: (id) => fileOf(model(id)),
   };
 }
 

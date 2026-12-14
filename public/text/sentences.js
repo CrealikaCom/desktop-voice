@@ -1,7 +1,9 @@
 // Paragraph -> sentences (Russian and English): a boundary follows .!?… (with closing quotes and brackets)
 // when the next word does not start with a lowercase letter, except after abbreviations, initials and an item
 // number; pieces without letters or digits join the neighbouring sentence; a sentence longer than the limit
-// is split at ; : , or a dash, else at a space. Shared by the page and the backend.
+// is split at ; : , or a dash, else at a space. Control tags (tags.js) are not words; the ones at the start of
+// a sentence are repeated on every part of it. Shared by the page and the backend.
+import { leadingTags, stripTags } from './tags.js';
 
 const CLOSERS = '\u00bb"\u201d\u2019\')]';
 const OPENERS_AND_DASHES = '«"“„\'‘([—–-….';
@@ -16,7 +18,7 @@ const NUMBER_ABBREVIATIONS = new Set(['no', 'nos']);
 const ENUMERATION_END = /(?:(?<![\p{L}\p{N}_])\u0442\.\s?[\u0434\u043f]|(?<![\p{L}\p{N}_])\u0438\s+\u0434\u0440|(?<![\p{L}\p{N}_])\u0438\s+\u043f\u0440|(?<![\p{L}\p{N}_])etc)$/iu;
 const TOKEN_BEFORE = /[\p{L}\p{N}_][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_][\p{L}\p{N}_-]*)*$/u;
 const SOFT_BREAK = /[;:,](?=\s)|\s(?=[—–]\s)/gu;
-const HAS_WORD = /[\p{L}\p{N}]/u;
+const hasWord = (s) => /[\p{L}\p{N}]/u.test(stripTags(s));
 const isLower = (ch) => ch !== ch.toUpperCase() && ch === ch.toLowerCase();
 const isAlpha = (s) => /^\p{L}+$/u.test(s);
 
@@ -29,7 +31,7 @@ function firstSignificant(text) {
 }
 
 function isBoundary(text, m) {
-  const first = firstSignificant(text.slice(m.index + m[0].length));
+  const first = firstSignificant(stripTags(text.slice(m.index + m[0].length, m.index + m[0].length + 400)));
   if (first === null || isLower(first)) return false;
   if (m[0].replace(/[»"”’')\]]+$/u, '') !== '.') return true;
   const before = text.slice(0, m.index);
@@ -59,7 +61,7 @@ export function splitSentences(paragraph) {
   raw.push(text.slice(start).trim());
   const merged = [];
   for (const s of raw.filter(Boolean)) {
-    if (merged.length && !(HAS_WORD.test(merged.at(-1)) && HAS_WORD.test(s))) merged[merged.length - 1] += ` ${s}`;
+    if (merged.length && !(hasWord(merged.at(-1)) && hasWord(s))) merged[merged.length - 1] += ` ${s}`;
     else merged.push(s);
   }
   return merged;
@@ -88,18 +90,21 @@ export function splitLong(sentence, limit) {
 }
 
 // Sentences of a paragraph, none longer than limit characters.
-export const sentencesOf = (paragraph, limit = 300) => splitSentences(paragraph).flatMap((s) => splitLong(s, limit));
+export const sentencesOf = (paragraph, limit = 300) => splitSentences(paragraph).flatMap((s) => {
+  const lead = leadingTags(s);
+  return splitLong(s, limit).map((part, i) => (i ? lead + part : part));
+});
 
 // Paragraphs: blocks between empty lines, their lines joined; blocks without letters or digits are dropped.
 export function paragraphsOf(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n').split(/\n\s*\n/)
     .map((block) => block.split('\n').map((l) => l.trim()).filter(Boolean).join(' '))
-    .filter((p) => HAS_WORD.test(p));
+    .filter(hasWord);
 }
 
 // Share of Cyrillic letters among all letters (0 when there are none).
 export function cyrillicRatio(text) {
-  const letters = String(text).match(/\p{L}/gu) ?? [];
+  const letters = stripTags(text).match(/\p{L}/gu) ?? [];
   if (!letters.length) return 0;
   return letters.filter((c) => /[\u0400-\u04ff]/.test(c)).length / letters.length;
 }

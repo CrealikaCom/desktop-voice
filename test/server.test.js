@@ -10,6 +10,8 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decodeWav, encodeWav } from '../public/audio/wav.js';
+import { mergeLora } from '../src/lora.js';
+import { adapter, gguf } from './tiny-model.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const secret = 'test-secret-0123456789';
@@ -19,6 +21,8 @@ const blobs = {
   'voices.json': Buffer.from(JSON.stringify([['ru_aigul', 'Aigul', 'female'], ['ru_eugene', 'Eugene', 'male']])),
   'model.bin': Buffer.alloc(2000, 5),
   'ggml-tiny.bin': Buffer.alloc(1500, 9),
+  'base.gguf': gguf,
+  'adapter.safetensors': adapter(),
 };
 
 let tmp, fakes, host, child, base, cookie;
@@ -28,12 +32,23 @@ const released = [];
 const inference = [];
 const media = [];
 let signedIn = false;
+let speechDelay = 0;
+let speechFails = false;
 
 const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${server.address().port}`)));
 async function body(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   return Buffer.concat(chunks);
+}
+
+// The merged model the catalog pins.
+async function mergedSha() {
+  const at = (name) => path.join(tmp, name);
+  await fs.writeFile(at('base.gguf'), gguf);
+  await fs.writeFile(at('lora.safetensors'), adapter());
+  await mergeLora({ base: at('base.gguf'), adapter: at('lora.safetensors'), out: at('out.gguf'), prefix: 'm.', scale: 2 });
+  return sha(await fs.readFile(at('out.gguf')));
 }
 
 before(async () => {
@@ -53,6 +68,8 @@ before(async () => {
       if (req.url === '/audio/v1/models') return json(200, { data: [{ id: 'qwen', loaded: true }] });
       if (req.url === '/audio/v1/audio/speech') {
         speech.push(JSON.parse(await body(req)));
+        if (speechDelay) await new Promise((done) => setTimeout(done, speechDelay));
+        if (speechFails) return json(500, { error: { message: 'out of memory' } });
         res.writeHead(200, { 'content-type': 'audio/wav' });
         return res.end(encodeWav(tone(0.5), 24000));
       }
@@ -88,6 +105,16 @@ before(async () => {
       {
         id: 'qwen3-tts', name: 'Qwen3-TTS', kind: 'tts', runs: 'audio', languages: ['ru', 'en'], summary: 'q', license: 'Apache-2.0', source: 'https://example.com/',
         dir: 'audio/Qwen', base: `${fakesUrl}/files/`, files: [file('model.bin')], voices: [{ id: 'ryan', name: 'Ryan', gender: 'male' }],
+      },
+      {
+        id: 'qwen3-tts-base', name: 'Qwen3-TTS Base', kind: 'tts', runs: 'audio', cloning: true, languages: ['ru', 'en'], summary: 'b', license: 'Apache-2.0', source: 'https://example.com/',
+        dir: 'audio/QwenBase', base: `${fakesUrl}/files/`, files: [file('base.gguf')],
+        stress: { adapter: 'stress', file: 'base-ru.gguf', size: gguf.length, sha256: await mergedSha(), prefix: 'm.', scale: 2 },
+      },
+      { id: 'stress', kind: 'addon', runs: 'audio', license: 'Apache-2.0', source: 'https://example.com/', dir: 'audio/Stress', base: `${fakesUrl}/files/`, files: [file('adapter.safetensors')] },
+      {
+        id: 'higgs-audio-v3', name: 'Higgs', kind: 'tts', runs: 'audio', cloning: true, controlTags: true, summary: 'h', license: 'x', source: 'https://example.com/',
+        dir: 'audio/Higgs', base: `${fakesUrl}/files/`, files: [file('model.bin')],
       },
       { id: 'whisper-base', name: 'Whisper', kind: 'asr', runs: 'whisper', summary: 'w', license: 'MIT', source: 'https://example.com/', dir: 'whisper', base: `${fakesUrl}/files/`, files: [file('ggml-tiny.bin')] },
     ],
@@ -296,4 +323,139 @@ test('transcription runs on whisper.cpp with the chosen model file', async () =>
   assert.ok(Math.abs(r.body.duration - 1.2) < 0.01);
   assert.deepEqual(acquired.find((a) => a.engine === 'whisper'), { engine: 'whisper', model: 'ggml-tiny.bin' });
   assert.deepEqual(inference[0], { auth: 'Bearer whisper-key', size: inference[0].size, verbose: true });
+});
+
+const voiceForm = (fields, wav, name = 'alice.mp3') => {
+  const form = new FormData();
+  form.append('voice', JSON.stringify(fields));
+  if (wav) form.append('recording', new File([wav], name, { type: 'audio/wav' }));
+  return form;
+};
+const fields = {
+  name: ' Alice  Liddell ', gender: 'female', start: 0.5, end: 2.5, loudness: -20, transcript: 'What is  said.', speed: 1.5, pitch: 0, demoText: 'One. Two.',
+};
+
+test('a custom voice: created with a demo, read with, changed and deleted', async () => {
+  const recording = encodeWav(tone(4), 24000);
+  const create = (f, wav = recording, model = 'higgs-audio-v3') => call(`/api/voices?model=${model}`, { method: 'POST', raw: voiceForm(f, wav) });
+  assert.equal((await create(fields)).status, 409);
+  await call('/api/models/higgs-audio-v3/download', { method: 'POST' });
+  await until(async () => (await call('/api/state')).body.models.find((m) => m.id === 'higgs-audio-v3').ready);
+  assert.equal((await create(fields, recording, 'qwen3-tts')).status, 404);
+  for (const wrong of [{ name: ' ' }, { gender: 'x' }, { transcript: '' }, { demoText: '' }, { end: 0.9 }, { end: 9 }, { start: -1 }, { speed: 2 }, { pitch: null, speed: 'x' }, { loudness: 0 }]) {
+    assert.equal((await create({ ...fields, ...wrong })).status, 400, JSON.stringify(wrong));
+  }
+  assert.equal((await create(fields, null)).status, 400);
+  assert.equal((await create(fields, encodeWav(new Float32Array(48000), 24000))).body.message, 'The recording is silent');
+  assert.equal((await create(fields, encodeWav(tone(2, 16000), 16000))).status, 400);
+  assert.deepEqual((await call('/api/voices?model=higgs-audio-v3')).body.voices, []);
+
+  // Created at once, the demo follows; meanwhile nothing else takes the engine.
+  speechDelay = 150;
+  speech.length = 0;
+  const made = await create(fields);
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const { voice } = made.body;
+  assert.deepEqual([voice.name, voice.transcript, voice.fileName, voice.duration, voice.demo], ['Alice Liddell', 'What is said.', 'alice.mp3', 4, { ready: false, error: null, making: true }]);
+  assert.equal((await call('/api/state')).body.running, null);
+  assert.equal((await call('/api/generations', { method: 'POST', json: { text: 'Hi.', model: 'higgs-audio-v3', voice: voice.id } })).status, 409);
+  assert.equal((await call(`/api/voices/${voice.id}`, { method: 'PUT', raw: voiceForm(fields) })).status, 409);
+  const list = async () => (await call('/api/voices?model=higgs-audio-v3')).body.voices;
+  const ready = () => until(async () => (await list()).find((v) => v.demo.ready && !v.demo.making));
+  await ready();
+  speechDelay = 0;
+  assert.deepEqual(speech.map((s) => [s.input, s.reference_text]), [['One.', 'What is said.'], ['Two.', 'What is said.']]);
+  const reference = decodeWav(await fs.readFile(speech[0].voice_ref.path));
+  assert.equal(reference.samples.length, 48000);
+  const demo = async () => decodeWav((await call(`/api/voices/${voice.id}/demo`)).body).samples.length / 24000;
+  // Two half-second sentences with a pause, 1.5 times faster.
+  assert.ok(Math.abs((await demo()) - 1.15 / 1.5) < 0.01);
+
+  // Speed and pitch change the demo without the model; the reference does not change.
+  const tuned = (await call(`/api/voices/${voice.id}`, { method: 'PUT', raw: voiceForm({ ...fields, speed: -1.5, pitch: 2 }) })).body.voice;
+  assert.equal(tuned.demo.ready, true);
+  assert.equal(speech.length, 2);
+  assert.ok(Math.abs((await demo()) - 1.15 * 1.5) < 0.01);
+
+  // Another part needs a new demo. An engine error stays with the voice, and the demo can be made again.
+  speechFails = true;
+  await call(`/api/voices/${voice.id}`, { method: 'PUT', raw: voiceForm({ ...fields, start: 1 }) });
+  const failed = await until(async () => (await list()).find((v) => v.demo.error && !v.demo.making));
+  assert.match(failed.demo.error, /out of memory/);
+  speechFails = false;
+  assert.equal((await call(`/api/voices/${voice.id}/demo`, { method: 'POST' })).status, 202);
+  await ready();
+  assert.equal(decodeWav(await fs.readFile(speech.at(-1).voice_ref.path)).samples.length, 36000);
+
+  // The voice is in the list of the model; its speed applies on top of the speed of the text, the tags reach the model.
+  assert.deepEqual((await call('/api/models/higgs-audio-v3/voices')).body.voices.filter((v) => v.custom), [{ id: voice.id, name: 'Alice Liddell', gender: 'female', custom: true }]);
+  speechDelay = 200;
+  const read = async (model, v) => (await call('/api/generations', { method: 'POST', json: { text: '<|emotion:awe|>Tagged text.', model, voice: v, speed: 2 } })).body.generation;
+  const g = await read('higgs-audio-v3', voice.id);
+  assert.equal(g.title, 'Tagged text.');
+  assert.equal((await call(`/api/voices/${voice.id}`, { method: 'DELETE' })).status, 409);
+  const done = async (id) => until(async () => {
+    const x = (await call(`/api/generations/${id}`)).body.generation;
+    return x.status !== 'synthesizing' && x;
+  });
+  const finished = await done(g.id);
+  speechDelay = 0;
+  assert.equal(finished.status, 'done', finished.error);
+  assert.equal(speech.at(-1).input, '<|emotion:awe|>Tagged text.');
+  assert.ok(Math.abs(finished.duration - 0.5 / 3) < 0.01, String(finished.duration));
+  // A model without tags does not read them aloud.
+  assert.equal((await done((await read('qwen3-tts', 'ryan')).id)).status, 'done');
+  assert.equal(speech.at(-1).input, 'Tagged text.');
+
+  assert.equal((await call(`/api/voices/${voice.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/api/voices/${voice.id}/demo`)).status, 404);
+  assert.deepEqual(await fs.readdir(path.join(tmp, 'data', 'voices')), []);
+});
+
+test('Qwen3-TTS Base reads only with custom voices: the reference, its transcript and the language', async () => {
+  await call('/api/models/qwen3-tts-base/download', { method: 'POST' });
+  await until(async () => (await call('/api/state')).body.models.find((m) => m.id === 'qwen3-tts-base').ready);
+  assert.deepEqual((await call('/api/models/qwen3-tts-base/voices')).body.voices, []);
+  const read = (voice) => call('/api/generations', { method: 'POST', json: { text: '<|emotion:awe|>\u0414\u043e\u0431\u0440\u044b\u0439 \u0432\u0435\u0447\u0435\u0440. Good evening.', model: 'qwen3-tts-base', voice } });
+  assert.equal((await read('ryan')).status, 400);
+  speech.length = 0;
+  const made = await call('/api/voices?model=qwen3-tts-base', { method: 'POST', raw: voiceForm({ ...fields, speed: 0, demoText: 'Hi.' }, encodeWav(tone(4), 24000)) });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const { voice } = made.body;
+  await until(async () => (await call('/api/voices?model=qwen3-tts-base')).body.voices.find((v) => v.demo.ready && !v.demo.making));
+  assert.equal(acquired.at(-1).model, 'QwenBase/base.gguf');
+  // A voice belongs to its model.
+  assert.deepEqual((await call('/api/voices?model=higgs-audio-v3')).body.voices, []);
+  assert.deepEqual((await call('/api/models/qwen3-tts-base/voices')).body.voices.map((v) => v.id), [voice.id]);
+  const { generation } = (await read(voice.id)).body;
+  const g = await until(async () => {
+    const x = (await call(`/api/generations/${generation.id}`)).body.generation;
+    return x.status !== 'synthesizing' && x;
+  });
+  assert.equal(g.status, 'done', g.error);
+  assert.deepEqual(speech.map((s) => [s.input, s.options, s.reference_text]), [
+    ['Hi.', { language: 'en' }, 'What is said.'],
+    ['\u0414\u043e\u0431\u0440\u044b\u0439 \u0432\u0435\u0447\u0435\u0440.', { language: 'ru' }, 'What is said.'],
+    ['Good evening.', { language: 'en' }, 'What is said.'],
+  ]);
+  assert.ok(speech.every((s) => s.voice_ref.path.endsWith(path.join(voice.id, 'reference.wav'))));
+
+  // A text with a stress mark goes whole to the variant of the model that follows the marks, made at that moment.
+  const stress = async () => (await call('/api/state')).body.models.find((m) => m.id === 'qwen3-tts-base').stress;
+  assert.equal((await stress()).made, false);
+  speech.length = 0;
+  const castle = '\u0437\u0430\u0301\u043c\u043e\u043a';
+  const marked = (await call('/api/generations', { method: 'POST', json: { text: '\u0421\u0442\u0430\u0440\u044b\u0439 \u0437+\u0430\u043c\u043e\u043a. Good evening.', model: 'qwen3-tts-base', voice: voice.id } })).body.generation;
+  const read2 = await until(async () => {
+    const x = (await call(`/api/generations/${marked.id}`)).body.generation;
+    return x.status !== 'synthesizing' && x;
+  });
+  assert.equal(read2.status, 'done', read2.error);
+  assert.equal(acquired.at(-1).model, 'Stress/base-ru.gguf');
+  assert.deepEqual(speech.map((s) => s.input), [`\u0421\u0442\u0430\u0440\u044b\u0439 ${castle}.`, 'Good evening.']);
+  assert.equal((await stress()).made, true);
+
+  // Removing the model removes the variant and the adapter too.
+  await call('/api/models/qwen3-tts-base', { method: 'DELETE' });
+  assert.deepEqual(await fs.readdir(path.join(tmp, 'models/audio/Stress')), []);
 });

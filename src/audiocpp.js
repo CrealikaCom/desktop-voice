@@ -16,7 +16,7 @@ export class AudioEngineError extends Error {
 }
 
 // Languages of Qwen3-TTS (codes its language option takes).
-export const QWEN_LANGUAGES = ['ru', 'en', 'zh', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt'];
+export const QWEN_LANGUAGES = ['zh', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'pt', 'es', 'it'];
 
 /**
  * acquire(model): { url, apiKey } of the engine instance for a model file (path inside models/audio).

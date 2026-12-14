@@ -15,6 +15,8 @@ import { pipeline } from 'node:stream/promises';
 import { adjust, resample, voiceSettings } from '../public/audio/dsp.js';
 import { decodeWav, encodeWav } from '../public/audio/wav.js';
 import { splitText } from '../public/text/sentences.js';
+import { hasStress } from '../public/text/stress.js';
+import { stripTags } from '../public/text/tags.js';
 
 export const LIMITS = Object.freeze({ textChars: 200_000, sentences: 5000, sentenceBytes: 64 << 20 });
 // Pauses in the full file, seconds.
@@ -112,12 +114,15 @@ export function createGenerations({ dataDir, outputDir, now = () => new Date() }
   const store = {
     dirOf,
 
-    /** New generation from the form; sentences are cut here, for both the page and the backend. */
-    async create({ text, model, modelName, voice, voiceName, speed, pitch, where, rate = 24000 }) {
+    /**
+     * New generation from the form; sentences are cut here, for both the page and the backend.
+     * controlTags: the model understands <|...|> tags; for the others they are left out of the sentences.
+     */
+    async create({ text, model, modelName, voice, voiceName, speed, pitch, where, rate = 24000, controlTags = false }) {
       const clean = String(text ?? '').trim();
       if (!clean) throw new GenerationError(400, 'empty', 'Type or paste the text to read');
       if (clean.length > LIMITS.textChars) throw new GenerationError(400, 'too_long', `The text is longer than ${LIMITS.textChars.toLocaleString('en')} characters`);
-      const sentences = splitText(clean);
+      const sentences = splitText(controlTags ? clean : stripTags(clean));
       if (!sentences.length) throw new GenerationError(400, 'empty', 'The text has nothing to read');
       if (sentences.length > LIMITS.sentences) throw new GenerationError(400, 'too_long', `The text has more than ${LIMITS.sentences} sentences`);
       const id = randomBytes(8).toString('hex');
@@ -125,7 +130,7 @@ export function createGenerations({ dataDir, outputDir, now = () => new Date() }
       const g = {
         id,
         createdAt: now().toISOString(),
-        title: clean.replace(/\s+/g, ' ').slice(0, 80),
+        title: stripTags(clean).replace(/\s+/g, ' ').trim().slice(0, 80),
         text: clean,
         model, modelName, voice, voiceName,
         ...voiceSettings({ speed, pitch }),
@@ -244,21 +249,24 @@ export function summary(g) {
 
 /**
  * The backend path: synthesizes the missing sentences of a generation, one generation at a time.
- * synth: createSynth(); generations: createGenerations().
+ * A task (the demo of a custom voice) takes the same turn: two models would push each other out of the
+ * graphics memory. synth: createSynth(); generations: createGenerations().
  */
 export function createRunner({ synth, generations, onError = console.error }) {
   let current = null;
 
   async function run(id, signal) {
     const g = await generations.get(id);
-    const engine = await synth.engine(g.model);
+    const engine = await synth.engine(g.model, { stress: hasStress(g.text), signal, onMake: () => { current.making = true; } });
+    if (current?.id === id) current.making = false;
+    const tuning = engine.tuning?.(g.voice) ?? { speed: 1, pitch: 0 };
     for (let i = 0; i < g.sentences.length; i++) {
       if (signal.aborted) return;
       if (g.sentences[i].done) continue;
       const prepared = await engine.prepare(g.sentences[i].text, g.voice);
       const { rate, samples } = await engine.synthesize(prepared, g.voice, { speed: g.speed }, { signal });
       if (signal.aborted) return;
-      let out = adjust(samples, rate, { speed: g.speed, pitch: g.pitch, nativeSpeed: engine.nativeSpeed });
+      let out = adjust(samples, rate, { speed: g.speed * tuning.speed, pitch: g.pitch + tuning.pitch, nativeSpeed: engine.nativeSpeed });
       // audio.cpp answers at the model's rate; the generation keeps one rate.
       if (rate !== g.rate) out = resample(out, g.rate / rate);
       await generations.saveSamples(id, i, out, { prepared });
@@ -266,11 +274,22 @@ export function createRunner({ synth, generations, onError = console.error }) {
     await generations.finish(id);
   }
 
-  return {
-    current: () => (current ? current.id : null),
+  const runner = {
+    /** The generation being read, or null. */
+    current: () => (current && !current.task ? current.id : null),
+    /** The task being done, or null. */
+    task: () => (current?.task ? current.id : null),
+    busy: () => Boolean(current),
+    /** The model that follows stress marks is being made for the generation. */
+    making: () => Boolean(current?.making),
+
+    needFree() {
+      if (current?.task) throw new GenerationError(409, 'busy', 'A voice demo is being made; try again in a moment');
+      if (current) throw new GenerationError(409, 'busy', 'Another text is being read; wait for it or stop it');
+    },
 
     start(id) {
-      if (current) throw new GenerationError(409, 'busy', 'Another text is being read; wait for it or stop it');
+      runner.needFree();
       const controller = new AbortController();
       current = { id, controller };
       current.done = run(id, controller.signal)
@@ -283,6 +302,26 @@ export function createRunner({ synth, generations, onError = console.error }) {
           if (current?.id === id) current = null;
         });
       return current.done;
+    },
+
+    /** Runs fn(signal) as a task under a name; its errors are the caller's. */
+    runTask(id, fn) {
+      runner.needFree();
+      const controller = new AbortController();
+      const mine = { id, controller, task: true };
+      current = mine;
+      const result = Promise.resolve().then(() => fn(controller.signal)).finally(() => {
+        if (current === mine) current = null;
+      });
+      mine.done = result.catch(() => {});
+      return result;
+    },
+
+    async stopTask(id) {
+      if (runner.task() !== id) return;
+      const { done } = current;
+      current.controller.abort();
+      await done;
     },
 
     async cancel(id) {
@@ -298,4 +337,5 @@ export function createRunner({ synth, generations, onError = console.error }) {
       await current?.done;
     },
   };
+  return runner;
 }

@@ -58,14 +58,15 @@ export function createSileroApi({ SileroText, SileroStressLib, stresser, tts, vo
       const options = { singleVowel: true, skipSingle: SileroStressLib.UNSTRESSED_WORDS };
       return SileroText.keepSourceStress(normalized, await stresser.stress(normalized, options));
     },
-    // For other models: stress only on homographs, as U+0301 after the stressed vowel. Numbers are
-    // written out first, as for Silero.
+    // For other models: stress only on homographs and on the words marked in the text, as U+0301 after the
+    // stressed vowel. Numbers are written out first, as for Silero.
     async homographs(text) {
       const normalized = SileroText.normalizeForSilero(text);
       if (SileroText.cyrillicRatio(normalized) < 0.6) return text;
       const out = [];
       for (const line of normalized.split('\n')) {
-        const marked = line.trim() ? await stresser.homosolver.call(line.replaceAll('+', ' ')) : line;
+        // After normalization "+" stands only before a stressed vowel.
+        const marked = line.trim() ? SileroText.keepSourceStress(line, await stresser.homosolver.call(line.replaceAll('+', ''))) : line;
         out.push(marked.replace(/\+(\p{L})/gu, '$1́'));
       }
       return out.join('\n');
