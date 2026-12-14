@@ -130,11 +130,22 @@
               <label class="voice-time">From <input id="cv-start" class="cr-input" type="number" min="0" step="0.05"> s</label>
               <label class="voice-time">to <input id="cv-end" class="cr-input" type="number" min="0" step="0.05"> s</label>
               <span id="cv-length" class="voice-hint muted"></span>
-              <button id="cv-listen" class="cr-button" type="button">Listen to the chosen part</button>
             </div>
             <label class="voice-check"><input id="cv-normalize" type="checkbox"> <span>Normalize the loudness</span></label>
             <div id="cv-loudness"></div>
             <p id="cv-loudness-note" class="voice-hint muted"></p>
+            <div class="voice-pair">
+              <div id="cv-speed"></div>
+              <div id="cv-pitch"></div>
+            </div>
+            <div class="voice-label-row">
+              <span class="voice-hint muted">Applied to everything this voice reads.</span>
+              <button id="cv-tune-reset" class="voice-link" type="button">Normal speed and pitch</button>
+            </div>
+            <div class="voice-row">
+              <button id="cv-listen" class="cr-button" type="button">Listen to the chosen part</button>
+              <span class="voice-hint muted">With the loudness, speed and pitch set above.</span>
+            </div>
           </div>
           <div class="cr-field">
             <div class="voice-label-row">
@@ -144,19 +155,16 @@
             <textarea id="cv-transcript" class="cr-input" rows="3" maxlength="2000"></textarea>
             <p id="cv-transcribe-note" class="voice-hint muted"></p>
           </div>
-          <div class="voice-pair">
-            <div id="cv-speed"></div>
-            <div id="cv-pitch"></div>
-          </div>
-          <div class="voice-label-row">
-            <span class="voice-hint muted">Applied to everything this voice reads.</span>
-            <button id="cv-tune-reset" class="voice-link" type="button">Normal speed and pitch</button>
-          </div>
           <div class="cr-field">
             <label for="cv-demo">Text for the demo</label>
             <textarea id="cv-demo" class="cr-input" rows="3" maxlength="500"></textarea>
             <div id="cv-stress" class="voice-row"></div>
           </div>
+          <div class="voice-row">
+            <button id="cv-try" class="cr-button" type="button">Try the voice</button>
+            <span class="voice-hint muted">Reads the demo text with this voice before it is saved.</span>
+          </div>
+          <div id="cv-tried" hidden></div>
           <p class="voice-hint muted">Use only voices you have permission to copy.</p>
           <div class="voice-row">
             <button id="cv-save" class="cr-button cr-button-primary" type="submit">Create voice</button>

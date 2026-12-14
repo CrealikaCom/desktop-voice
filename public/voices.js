@@ -1,8 +1,8 @@
 // The Voices tab: custom voices of the models that clone a voice from a recording. The form above the
 // list makes a voice and edits one: the recording, its part and loudness, the transcript, speed and
-// pitch, and the demo text, which the backend reads with the voice once it is saved.
+// pitch, and the demo text, which the voice reads on trial before it is saved, and for its demo after.
 import { createBusy, createDropzone, createSlider, showToast } from '/crealika-ui-core/crealika-ui.js';
-import { resample, speedFactor, VOICE_PITCH, VOICE_SPEED } from '/audio/dsp.js';
+import { adjust, resample, speedFactor, VOICE_PITCH, VOICE_SPEED } from '/audio/dsp.js';
 import { cutReference, LOUDNESS, loudness, normalizeGain, peak, quietEnd, REFERENCE } from '/audio/reference.js';
 import { decodeWav, encodeWav } from '/audio/wav.js';
 import { decodeMono } from '/engines/client.js';
@@ -39,6 +39,10 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
   let saving = false;
   let transcribing = false;
   let opened = 0;
+  // The voice read on trial: { controller } while the model reads; then { samples, rate } as the model read
+  // them, with { audio, url } of the player, where speed and pitch are applied.
+  let trial = null;
+  let retune = null;
 
   const model = () => models().find((m) => m.id === modelId);
 
@@ -56,7 +60,7 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
       selection = next;
       for (const name of ['start', 'end']) if (document.activeElement !== $(`cv-${name}`)) $(`cv-${name}`).value = next[name].toFixed(2);
       $('cv-length').textContent = `${(next.end - next.start).toFixed(1)} s chosen`;
-      changed();
+      sourceChanged();
     },
   });
   $('cv-wave').append(wave.element);
@@ -64,12 +68,12 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
     label: 'Loudness of the whole recording', ...LOUDNESS, value: LOUDNESS.default, format: (v) => `${signed(v, 0)} LUFS`,
     onInput: () => {
       renderLoudness();
-      changed();
+      sourceChanged();
     },
   });
   $('cv-loudness').append(target.element);
-  const speed = createSlider({ label: 'Speed', ...VOICE_SPEED, value: 0, format: speedText, onInput: () => changed() });
-  const pitch = createSlider({ label: 'Pitch', ...VOICE_PITCH, value: 0, format: pitchText, onInput: () => changed() });
+  const speed = createSlider({ label: 'Speed', ...VOICE_SPEED, value: 0, format: speedText, onInput: () => tuned() });
+  const pitch = createSlider({ label: 'Pitch', ...VOICE_PITCH, value: 0, format: pitchText, onInput: () => tuned() });
   $('cv-speed').append(speed.element);
   $('cv-pitch').append(pitch.element);
   attachTagSuggestions($('cv-demo'), { enabled: () => Boolean(model()?.controlTags) });
@@ -78,6 +82,20 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
     dirty = true;
     stopListening();
   }
+
+  // What the model hears or reads is different now: the trial no longer shows how the voice sounds.
+  function sourceChanged() {
+    changed();
+    dropTrial();
+  }
+  // Speed and pitch are applied to what the model has read, so the trial only needs a new sound.
+  function tuned() {
+    changed();
+    if (!trial?.samples) return;
+    clearTimeout(retune);
+    retune = setTimeout(playTrial, 250);
+  }
+  const tuning = () => ({ speed: speedFactor(speed.value), pitch: pitch.value });
 
   const gain = () => normalizeGain(recording.measured, $('cv-normalize').checked ? target.value : null);
 
@@ -123,7 +141,7 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
       setRecording(measured(samples, REFERENCE.rate, file.name, encodeWav(samples, REFERENCE.rate)));
       // The old transcript belongs to the old recording.
       $('cv-transcript').value = '';
-      changed();
+      sourceChanged();
       return true;
     } catch (err) {
       if (turn !== opened) return false;
@@ -172,6 +190,7 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
     $('cv-error').textContent = '';
     opened++;
     stopListening();
+    dropTrial();
     setRecording(null);
     dirty = false;
   }
@@ -198,8 +217,9 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
 
   function renderForm() {
     const m = model();
-    const blocked = Boolean(!m?.ready || saving || editing?.demo.making);
+    const blocked = Boolean(!m?.ready || saving || trial?.controller || editing?.demo.making);
     $('cv-save').disabled = blocked;
+    $('cv-try').disabled = blocked || !recording || transcribing;
     $('cv-save').textContent = editing ? 'Save' : 'Create voice';
     $('cv-cancel').hidden = !editing;
     $('cv-delete').hidden = !editing;
@@ -213,11 +233,12 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
   for (const id of ['cv-name', 'cv-gender', 'cv-transcript', 'cv-demo']) {
     $(id).addEventListener('input', () => {
       dirty = true;
+      if (id === 'cv-transcript' || id === 'cv-demo') dropTrial();
     });
   }
   $('cv-normalize').addEventListener('change', () => {
     renderLoudness();
-    changed();
+    sourceChanged();
   });
   for (const name of ['start', 'end']) {
     $(`cv-${name}`).addEventListener('change', () => {
@@ -229,7 +250,7 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
   $('cv-tune-reset').addEventListener('click', () => {
     speed.setValue(0);
     pitch.setValue(0);
-    changed();
+    tuned();
   });
 
   // ---- listening to the chosen part ----
@@ -247,7 +268,10 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
   $('cv-listen').addEventListener('click', () => {
     if (listening) return stopListening();
     if (!recording) return;
-    const bytes = encodeWav(cutReference(recording.samples, recording.rate, { ...selection, gain: gain().gain }), recording.rate);
+    trial?.audio?.pause();
+    const part = cutReference(recording.samples, recording.rate, { ...selection, gain: gain().gain });
+    const { speed: faster, pitch: higher } = tuning();
+    const bytes = encodeWav(adjust(part, recording.rate, { speed: faster, pitch: higher }), recording.rate);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
     const audio = new Audio(url);
     const mine = { audio, url, frame: 0 };
@@ -255,7 +279,7 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
     const { start } = selection;
     const follow = () => {
       if (listening !== mine) return;
-      wave.setPlayhead(start + audio.currentTime);
+      wave.setPlayhead(Math.min(start + audio.currentTime * faster, selection.end));
       mine.frame = requestAnimationFrame(follow);
     };
     audio.addEventListener('ended', stopListening);
@@ -287,6 +311,7 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
       // A recording with a known text gets its exact words.
       $('cv-transcript').value = (recording.script && exactWords(recording.script, text)) || text.replace(/\s+/g, ' ');
       dirty = true;
+      dropTrial();
     } catch (err) {
       if (turn === opened) $('cv-error').textContent = err.message;
     } finally {
@@ -295,13 +320,67 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
     }
   }
 
+  // ---- trying the voice before it is saved ----
+
+  function dropTrial() {
+    clearTimeout(retune);
+    const old = trial;
+    trial = null;
+    $('cv-tried').hidden = true;
+    $('cv-tried').replaceChildren();
+    if (!old) return;
+    old.controller?.abort();
+    old.audio?.pause();
+    if (old.url) URL.revokeObjectURL(old.url);
+    renderForm();
+  }
+
+  // The player with what the model has read, at the speed and pitch of the form.
+  function playTrial() {
+    const { samples, rate } = trial;
+    if (trial.url) URL.revokeObjectURL(trial.url);
+    trial.url = URL.createObjectURL(new Blob([encodeWav(adjust(samples, rate, tuning()), rate)], { type: 'audio/wav' }));
+    if (!trial.audio) {
+      trial.audio = el('audio', { className: 'voice-player', controls: true });
+      trial.audio.addEventListener('play', stopListening);
+      $('cv-tried').replaceChildren(trial.audio);
+    }
+    trial.audio.src = trial.url;
+  }
+
+  $('cv-try').addEventListener('click', async () => {
+    if (!recording || trial?.controller) return;
+    stopListening();
+    dropTrial();
+    $('cv-error').textContent = '';
+    const mine = { controller: new AbortController() };
+    trial = mine;
+    const stop = el('button', { className: 'cr-button', type: 'button', textContent: 'Stop' });
+    stop.addEventListener('click', dropTrial);
+    $('cv-tried').replaceChildren(createBusy({ title: 'Reading the demo text', hint: 'The first time takes longer: the model has to load.', action: stop }).element);
+    $('cv-tried').hidden = false;
+    renderForm();
+    try {
+      const query = new URLSearchParams({ model: modelId, ...(editing ? { voice: editing.id } : {}) });
+      const res = await fetch(`/api/voices/trial?${query}`, { method: 'POST', body: formBody(), signal: mine.controller.signal });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message ?? `HTTP ${res.status}`);
+      const { rate, samples } = decodeWav(await res.arrayBuffer());
+      if (trial !== mine) return;
+      trial = { samples, rate };
+      playTrial();
+      trial.audio.play().catch(() => {});
+    } catch (err) {
+      if (trial !== mine) return;
+      dropTrial();
+      $('cv-error').textContent = err.message;
+    } finally {
+      renderForm();
+    }
+  });
+
   // ---- saving and deleting ----
 
-  $('cv-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (saving) return;
-    $('cv-error').textContent = recording ? '' : 'Choose a recording of the voice';
-    if (!recording) return;
+  function formBody() {
     const body = new FormData();
     body.append('voice', JSON.stringify({
       name: $('cv-name').value,
@@ -314,6 +393,15 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
       demoText: $('cv-demo').value,
     }));
     if (recording.file) body.append('recording', new File([recording.file], recording.name || 'recording.wav', { type: 'audio/wav' }));
+    return body;
+  }
+
+  $('cv-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (saving) return;
+    $('cv-error').textContent = recording ? '' : 'Choose a recording of the voice';
+    if (!recording) return;
+    const body = formBody();
     saving = true;
     renderForm();
     try {
@@ -460,6 +548,9 @@ export function createVoicesTab({ api, el, option, clock, models, engineMissing,
       render();
       load();
     },
-    hide: stopListening,
+    hide() {
+      stopListening();
+      trial?.audio?.pause();
+    },
   };
 }

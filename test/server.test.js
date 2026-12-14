@@ -412,6 +412,55 @@ test('a custom voice: created with a demo, read with, changed and deleted', asyn
   assert.deepEqual(await fs.readdir(path.join(tmp, 'data', 'voices')), []);
 });
 
+test('a voice is tried before it is saved, and the trial becomes its demo', async () => {
+  const recording = encodeWav(tone(4), 24000);
+  const form = { ...fields, name: '', gender: '', speed: 1.5 };
+  const tryVoice = (f, wav = recording, more = '') => call(`/api/voices/trial?model=higgs-audio-v3${more}`, { method: 'POST', raw: voiceForm(f, wav) });
+  const voicesDir = path.join(tmp, 'data', 'voices');
+  assert.equal((await tryVoice({ ...form, transcript: '' })).status, 400);
+  assert.equal((await tryVoice(form, null)).status, 400);
+  assert.equal((await tryVoice(form, null, '&voice=../x')).status, 404);
+  assert.equal((await call('/api/voices/trial?model=qwen3-tts', { method: 'POST', raw: voiceForm(form, recording) })).status, 404);
+
+  // No name or gender yet; speed is left to the page. Nothing is kept.
+  speech.length = 0;
+  const tried = await tryVoice(form);
+  assert.equal(tried.status, 200, JSON.stringify(tried.body));
+  assert.equal(tried.headers.get('content-type'), 'audio/wav');
+  assert.ok(Math.abs(decodeWav(tried.body).samples.length / 24000 - 1.15) < 0.01);
+  assert.deepEqual(speech.map((s) => [s.input, s.reference_text]), [['One.', 'What is said.'], ['Two.', 'What is said.']]);
+  assert.deepEqual(await fs.readdir(voicesDir), []);
+
+  // Saved as it was tried: the demo is there without the model, at the speed of the voice.
+  const { voice } = (await call('/api/voices?model=higgs-audio-v3', { method: 'POST', raw: voiceForm(fields, recording) })).body;
+  assert.deepEqual(voice.demo, { ready: true, error: null, making: false });
+  assert.equal(speech.length, 2);
+  assert.ok(Math.abs(decodeWav((await call(`/api/voices/${voice.id}/demo`)).body).samples.length / 24000 - 1.15 / 1.5) < 0.01);
+
+  // A saved voice is tried with its kept recording; another text is not taken for the old trial.
+  const next = { ...fields, demoText: 'Three.' };
+  assert.equal((await tryVoice(next, null, `&voice=${voice.id}`)).status, 200);
+  const saved = (await call(`/api/voices/${voice.id}`, { method: 'PUT', raw: voiceForm(next) })).body.voice;
+  assert.equal(saved.demo.ready, true);
+  assert.deepEqual(speech.map((s) => s.input), ['One.', 'Two.', 'Three.']);
+
+  // An engine error is told; a trial left by the page stops and frees the turn.
+  speechFails = true;
+  const failed = await tryVoice(form);
+  speechFails = false;
+  assert.equal(failed.status, 502);
+  assert.match(failed.body.message, /out of memory/);
+  speechDelay = 400;
+  const controller = new AbortController();
+  const left = fetch(`${base}/api/voices/trial?model=higgs-audio-v3`, { method: 'POST', headers: { cookie, origin: base }, body: voiceForm(form, recording), signal: controller.signal });
+  setTimeout(() => controller.abort(), 150);
+  await assert.rejects(left, { name: 'AbortError' });
+  speechDelay = 0;
+  await until(async () => (await tryVoice(form)).status === 200);
+  assert.deepEqual(await fs.readdir(voicesDir), [voice.id]);
+  await call(`/api/voices/${voice.id}`, { method: 'DELETE' });
+});
+
 test('Qwen3-TTS Base reads only with custom voices: the reference, its transcript and the language', async () => {
   await call('/api/models/qwen3-tts-base/download', { method: 'POST' });
   await until(async () => (await call('/api/state')).body.models.find((m) => m.id === 'qwen3-tts-base').ready);

@@ -5,7 +5,7 @@
 // <data>/voices/<id>/reference.wav    what the model hears: the chosen part, normalized
 // <data>/voices/<id>/demo-source.wav  the demo text as the model read it
 // <data>/voices/<id>/demo.wav         the same with the voice's speed and pitch
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { adjust, resample, speedFactor, VOICE_PITCH, VOICE_SPEED } from '../public/audio/dsp.js';
@@ -40,23 +40,30 @@ function number(value, { min, max }, name) {
   return n;
 }
 
-/** Checks the form; duration is the length of the recording in seconds. */
-export function voiceFields(input, duration) {
+/** Checks what the sound of the voice depends on; duration is the length of the recording in seconds. */
+function soundFields(input, duration) {
   const start = number(input.start, { min: 0, max: duration }, 'The start');
   const end = number(input.end, { min: 0, max: duration + 0.01 }, 'The end');
   const length = end - start;
   if (length < REFERENCE.min - 0.01 || length > REFERENCE.max + 0.01) throw bad(`Choose a part of the recording from ${REFERENCE.min} to ${REFERENCE.max} seconds long`);
-  if (!['male', 'female'].includes(input.gender)) throw bad('Choose male or female');
   return {
-    name: text(input.name, VOICE_LIMITS.name, 'Name the character', 'The name').replace(/\s+/g, ' '),
-    gender: input.gender,
     start,
     end,
     loudness: input.loudness === null ? null : number(input.loudness, LOUDNESS, 'Loudness'),
     transcript: text(input.transcript, VOICE_LIMITS.transcript, 'Type what is said in the chosen part, or transcribe it', 'The transcript').replace(/\s+/g, ' '),
+    demoText: text(input.demoText, VOICE_LIMITS.demoText, 'Type a text for the demo', 'The demo text'),
+  };
+}
+
+/** Checks the whole form. */
+export function voiceFields(input, duration) {
+  if (!['male', 'female'].includes(input.gender)) throw bad('Choose male or female');
+  return {
+    name: text(input.name, VOICE_LIMITS.name, 'Name the character', 'The name').replace(/\s+/g, ' '),
+    gender: input.gender,
+    ...soundFields(input, duration),
     speed: number(input.speed, VOICE_SPEED, 'Speed'),
     pitch: number(input.pitch, VOICE_PITCH, 'Pitch'),
-    demoText: text(input.demoText, VOICE_LIMITS.demoText, 'Type a text for the demo', 'The demo text'),
   };
 }
 
@@ -65,6 +72,8 @@ const SOURCE_FIELDS = ['start', 'end', 'loudness', 'transcript', 'demoText'];
 
 export function createCustomVoices({ dataDir, now = () => new Date() }) {
   const root = path.join(dataDir, 'voices');
+  // The last voice read on trial, { key, audio }: saved unchanged, it already has its demo.
+  let lastTrial = null;
   const dirOf = (id) => {
     if (!ID_RE.test(id)) throw new VoiceError(404, 'not_found', 'no such voice');
     return path.join(root, id);
@@ -106,9 +115,40 @@ export function createCustomVoices({ dataDir, now = () => new Date() }) {
     return { ...wav, duration, measured };
   }
 
-  const writeReference = (id, wav, fields) => put(id, FILES.reference, encodeWav(
+  const referenceOf = (wav, fields) => encodeWav(
     cutReference(wav.samples, wav.rate, { start: fields.start, end: fields.end, gain: normalizeGain(wav.measured, fields.loudness).gain }), wav.rate,
-  ));
+  );
+  const trialKey = (model, reference, fields) => createHash('sha256').update(JSON.stringify([model, fields.transcript, fields.demoText])).update(reference).digest('hex');
+
+  // Writes what the model hears; the demo of the voice v when it was already read on trial.
+  async function writeReference(v, wav) {
+    const reference = referenceOf(wav, v);
+    await put(v.id, FILES.reference, reference);
+    const tried = lastTrial?.key === trialKey(v.model, reference, v);
+    if (tried) {
+      await put(v.id, 'demo-source.wav', lastTrial.audio);
+      await writeDemo(v);
+    }
+    return { ready: tried, error: null };
+  }
+
+  // The demo text as the model reads it with a voice, before speed and pitch: a WAV file.
+  async function readDemo(demoText, voice, engine, signal) {
+    const parts = [];
+    for (const s of splitText(demoText)) {
+      const { rate, samples } = await engine.synthesize(await engine.prepare(s.text, voice), voice, {}, { signal });
+      if (parts.length) parts.push(new Float32Array(Math.round(SENTENCE_PAUSE * REFERENCE.rate)));
+      parts.push(rate === REFERENCE.rate ? samples : resample(samples, REFERENCE.rate / rate));
+    }
+    if (!parts.length) throw bad('The demo text has nothing to read');
+    const whole = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      whole.set(p, at);
+      at += p.length;
+    }
+    return encodeWav(whole, REFERENCE.rate);
+  }
 
   async function writeDemo(v) {
     const { rate, samples } = decodeWav(await fs.readFile(path.join(dirOf(v.id), 'demo-source.wav')));
@@ -125,7 +165,7 @@ export function createCustomVoices({ dataDir, now = () => new Date() }) {
       return all.sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.localeCompare(b.createdAt));
     },
 
-    /** New voice; recording: bytes of a 24 kHz WAV file. The demo is made separately. */
+    /** New voice; recording: bytes of a 24 kHz WAV file. The demo is made separately, if it was not read on trial. */
     async create(model, input, recording, fileName) {
       if (!recording) throw bad('Choose a recording of the voice');
       const wav = readRecording(recording);
@@ -133,9 +173,9 @@ export function createCustomVoices({ dataDir, now = () => new Date() }) {
       const id = `custom-${randomBytes(6).toString('hex')}`;
       await fs.mkdir(dirOf(id), { recursive: true });
       await put(id, FILES.recording, encodeWav(wav.samples, wav.rate));
-      await writeReference(id, wav, fields);
+      const demo = await writeReference({ id, model, ...fields }, wav);
       const at = now().toISOString();
-      return save({ id, model, ...fields, fileName: String(fileName ?? '').slice(0, 200), duration: wav.duration, createdAt: at, updatedAt: at, demo: { ready: false, error: null } });
+      return save({ id, model, ...fields, fileName: String(fileName ?? '').slice(0, 200), duration: wav.duration, createdAt: at, updatedAt: at, demo });
     },
 
     /**
@@ -153,8 +193,7 @@ export function createCustomVoices({ dataDir, now = () => new Date() }) {
         await put(id, FILES.recording, encodeWav(wav.samples, wav.rate));
       }
       if (changed) {
-        await writeReference(id, wav, fields);
-        next.demo = { ready: false, error: null };
+        next.demo = await writeReference(next, wav);
       } else if (old.demo.ready && (fields.speed !== old.speed || fields.pitch !== old.pitch)) await writeDemo(next);
       return save(next);
     },
@@ -167,22 +206,40 @@ export function createCustomVoices({ dataDir, now = () => new Date() }) {
     /** Reads the demo text with an engine of synth.engine() and keeps the result. */
     async makeDemo(id, engine, { signal } = {}) {
       const v = await get(id);
-      const parts = [];
-      for (const s of splitText(v.demoText)) {
-        const { rate, samples } = await engine.synthesize(await engine.prepare(s.text, id), id, {}, { signal });
-        if (parts.length) parts.push(new Float32Array(Math.round(SENTENCE_PAUSE * REFERENCE.rate)));
-        parts.push(rate === REFERENCE.rate ? samples : resample(samples, REFERENCE.rate / rate));
-      }
-      if (!parts.length) throw bad('The demo text has nothing to read');
-      const whole = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
-      let at = 0;
-      for (const p of parts) {
-        whole.set(p, at);
-        at += p.length;
-      }
-      await put(id, 'demo-source.wav', encodeWav(whole, REFERENCE.rate));
+      await put(id, 'demo-source.wav', await readDemo(v.demoText, id, engine, signal));
       await writeDemo(v);
       return save({ ...(await get(id)), demo: { ready: true, error: null } });
+    },
+
+    /**
+     * Checks a form for a trial: { fields, read(engineFor, { signal }) }. read() returns the demo text as a
+     * WAV file, before speed and pitch; engineFor({ text, file }) gives an engine whose voice `trial` is that
+     * reference. recording: as in create(), or null to use the one of the saved voice id.
+     */
+    async trial(model, input, recording, id) {
+      if (!recording && !id) throw bad('Choose a recording of the voice');
+      const wav = readRecording(recording ?? (await fs.readFile(path.join(dirOf(id), FILES.recording)).catch(() => {
+        throw new VoiceError(404, 'not_found', 'no such voice');
+      })));
+      const fields = soundFields(input, wav.duration);
+      return {
+        fields,
+        async read(engineFor, { signal } = {}) {
+          const reference = referenceOf(wav, fields);
+          const file = path.join(root, `trial-${randomBytes(6).toString('hex')}.wav`);
+          await fs.mkdir(root, { recursive: true });
+          // Trials run one at a time; one may have been left by a service that was killed.
+          for (const name of await fs.readdir(root)) if (/^trial-[0-9a-f]+\.wav$/.test(name)) await fs.rm(path.join(root, name), { force: true });
+          try {
+            await fs.writeFile(file, reference);
+            const audio = await readDemo(fields.demoText, 'trial', await engineFor({ text: fields.transcript, file }), signal);
+            lastTrial = { key: trialKey(model, reference, fields), audio };
+            return audio;
+          } finally {
+            await fs.rm(file, { force: true });
+          }
+        },
+      };
     },
 
     async failDemo(id, message) {

@@ -128,7 +128,7 @@ body { margin: 0; color: var(--cr-text); font: 400 15px/1.5 var(--cr-font); }
 .voice-custom-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .voice-form #cv-transcript, .voice-form #cv-demo { min-height: 0; }
 .voice-item.is-edited { border-color: var(--cr-accent); }
-.voice-item .cr-busy { width: 100%; min-height: 0; padding: 12px; box-sizing: border-box; }
+.voice-item .cr-busy, #cv-tried .cr-busy { width: 100%; min-height: 0; padding: 12px; box-sizing: border-box; }
 .voice-time { display: inline-flex; gap: 6px; align-items: center; }
 .voice-form .voice-time .cr-input { width: 92px; }
 .voice-check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }

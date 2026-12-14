@@ -62,7 +62,8 @@ export function createWaveform({ onChange }) {
     if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
     if (peaks?.width !== w) peaks = measure(w);
     const css = getComputedStyle(element);
-    const ctx = canvas.getContext('2d');
+    // Drawn by the processor: with Chromium on Vulkan (NVIDIA on Linux) a canvas of the graphics card stays empty.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.clearRect(0, 0, w, h);
     const from = (selection.start / duration) * w;
     const to = (selection.end / duration) * w;

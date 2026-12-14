@@ -96,7 +96,9 @@ and Qwen3-TTS CustomVoice do not support them.
 - The model also needs the transcript of the part: typed in, or written by an installed Whisper model.
 - Speed and pitch are tuned separately from each other and are saved with the voice, on top of the speed
   and pitch of a text. The speed scale goes from -1.5 (1.5 times slower) to +1.5 (1.5 times faster).
-- The voice reads a demo text once it is saved. Changing only the name, gender, speed or pitch does not
+- You can listen to the chosen part with the loudness, speed and pitch applied, and try the voice before it
+  is saved: the model reads the demo text. Speed and pitch change the trial without the model.
+- A saved voice keeps the demo; the one from the trial when nothing else changed. Changing only the name, gender, speed or pitch does not
   run the model again.
 
 A custom voice is a folder `<home>/data/voice/voices/<id>/`; deleting the voice deletes its recording too.

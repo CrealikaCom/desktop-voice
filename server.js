@@ -5,6 +5,7 @@
 // one the backend does, on onnxruntime-node. Qwen3-TTS and Higgs Audio v3 are installed on the Models
 // tab and run on the shared audio.cpp engine; transcription runs on the shared whisper.cpp engine.
 // Results are kept in the output directory and, for a signed-in user, can be sent to the media library.
+import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -385,8 +386,28 @@ async function route(req, res, url) {
     const { fields, recording, fileName: name } = await readVoiceForm(req);
     if (!(await models.ready(model.id))) return sendJson(res, 409, { error: 'not_ready', message: `${model.name} is not downloaded yet` });
     const voice = await customVoices.create(model.id, fields, recording, name);
-    if (!runner.busy()) startDemo(voice);
+    if (!voice.demo.ready && !runner.busy()) startDemo(voice);
     return sendJson(res, 201, { voice: voiceView(voice) });
+  }
+  // Reads the demo text with the voice of the form, which is not saved. The page applies speed and pitch.
+  if (pathname === '/api/voices/trial' && method === 'POST') {
+    const model = modelById(url.searchParams.get('model') ?? '');
+    if (!model?.cloning) return sendJson(res, 404, { error: 'unknown_model', message: 'This model does not support custom voices' });
+    const { fields, recording } = await readVoiceForm(req);
+    if (!(await models.ready(model.id))) return sendJson(res, 409, { error: 'not_ready', message: `${model.name} is not downloaded yet` });
+    const trial = await customVoices.trial(model.id, fields, recording, url.searchParams.get('voice'));
+    const task = `trial-${randomBytes(6).toString('hex')}`;
+    // Stopped on the page, or the page is closed.
+    res.on('close', () => runner.stopTask(task));
+    if (res.destroyed) return;
+    const audio = await runner.runTask(task, (signal) => trial.read(
+      (voice) => synth.engine(model.id, { stress: hasStress(trial.fields.demoText), signal, trial: voice }), { signal },
+    )).catch((err) => {
+      if (!res.destroyed) throw err;
+    });
+    if (!audio) return;
+    res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': audio.length, 'cache-control': 'no-store', ...ISOLATION });
+    return res.end(audio);
   }
   m = /^\/api\/voices\/(custom-[0-9a-f]{12})(?:\/(demo|recording))?$/.exec(pathname);
   if (m) {

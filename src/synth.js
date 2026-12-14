@@ -106,9 +106,10 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
   const fileOf = (m) => `${m.dir.slice('audio/'.length)}/${m.files[0][0]}`;
 
   // Voices given to a model as a recording with its transcript: the included ones and the user's own.
-  async function clonedVoices(id, included = []) {
+  // trial: { text, file } of a voice that is not saved yet, under the id `trial`.
+  async function clonedVoices(id, included = [], trial = null) {
     const custom = await customVoices.list(id);
-    const voices = [...included, ...custom.map((v) => ({ id: v.id, text: v.transcript, file: customVoices.file(v.id, 'reference') }))];
+    const voices = [...included, ...custom.map((v) => ({ id: v.id, text: v.transcript, file: customVoices.file(v.id, 'reference') })), ...(trial ? [{ id: 'trial', ...trial }] : [])];
     return {
       reference(voice) {
         const v = voices.find((x) => x.id === voice);
@@ -144,9 +145,9 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
 
     /**
      * stress: the text has stress marks. Qwen3-TTS then reads all of it with the variant of the model that
-     * follows them, made on the first use (onMake is called); signal stops that.
+     * follows them, made on the first use (onMake is called); signal stops that. trial: see clonedVoices().
      */
-    async engine(id, { stress = false, signal: stop, onMake } = {}) {
+    async engine(id, { stress = false, signal: stop, onMake, trial } = {}) {
       const m = model(id);
       await needReady(id);
       if (id === 'silero' || id === 'kokoro') {
@@ -161,7 +162,7 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
         };
       }
       if (id === 'qwen3-tts' || id === 'qwen3-tts-base') {
-        const cloned = m.cloning ? await clonedVoices(id) : null;
+        const cloned = m.cloning ? await clonedVoices(id, [], trial) : null;
         const marks = stress && Boolean(stressModels?.has(id));
         const file = marks ? await stressModels.file(id, { signal: stop, onMake }) : fileOf(m);
         return {
@@ -181,7 +182,7 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
         };
       }
       if (id === 'higgs-audio-v3') {
-        const cloned = await clonedVoices(id, await higgsVoices(higgsDir));
+        const cloned = await clonedVoices(id, await higgsVoices(higgsDir), trial);
         return {
           nativeSpeed: false,
           tuning: cloned.tuning,
