@@ -370,7 +370,7 @@ function meta(g) {
   return bits.join(' · ');
 }
 
-function showResult(g, { running = false } = {}) {
+function showResult(g, { running = false, making = false } = {}) {
   current = { ...(current?.g?.id === g.id ? current : {}), g, running };
   $('result-empty').hidden = true;
   $('result').hidden = false;
