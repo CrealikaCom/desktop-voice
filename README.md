@@ -115,6 +115,9 @@ Models tab, whole, into `<home>/models/voices/`:
 author does not vouch for the rights to their voices: use a voice only with the permission of its owner. The author of the LibriVox set asks not to
 pass off a voice as the real person.
 
+Every file is checked against the hash published with the collection. A file that is damaged on Hugging Face
+itself (two in the Russian set) is left out, and the rest is downloaded.
+
 "Choose from a voice collection" on the Voices tab opens the list: search by name or description, filters, a
 button to listen. "Use" puts the recording, the name and the gender into the form. The LibriVox clips come with
 their exact transcript; of a long Russian recording the first phrases up to a pause are chosen, Whisper hears

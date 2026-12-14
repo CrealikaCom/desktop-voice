@@ -29,6 +29,7 @@ export function createCollections({ api, el, option, size, clock, collections, l
     const got = `${size(c.size - c.missingBytes)} of ${size(c.size)}`;
     if (c.download?.paused) return `Downloading: ${got}. Hugging Face asked to wait a few minutes; the download goes on by itself.`;
     if (c.download) return `Downloading: ${got}`;
+    if (c.ready && c.damaged) return `Downloaded. ${c.damaged === 1 ? '1 file is' : `${c.damaged} files are`} damaged on Hugging Face and left out.`;
     if (c.ready) return 'Downloaded';
     if (c.error) return `Download failed: ${c.error}`;
     return started(c) ? `Partly downloaded: ${got}` : `Not downloaded · ${size(c.size)}`;

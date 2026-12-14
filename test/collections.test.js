@@ -39,6 +39,7 @@ const sizeOf = (repo) => sets[repo].filter((n) => !n.startsWith('.')).reduce((n,
 
 let server, host, tmp;
 let answer = null; // (name, count) => [status, headers] to refuse, or a promise to hold the answer
+let served = {}; // files the host keeps damaged: their bytes
 let asked = [];
 
 before(async () => {
@@ -59,7 +60,7 @@ before(async () => {
       res.writeHead(...refused);
       return res.end();
     }
-    res.end(blobs[name]);
+    res.end(served[name] ?? blobs[name]);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   host = `http://127.0.0.1:${server.address().port}`;
@@ -69,6 +70,7 @@ afterEach(() => fs.rm(tmp, { recursive: true, force: true }));
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'voice-sets-'));
   answer = null;
+  served = {};
   asked = [];
 });
 
@@ -150,7 +152,7 @@ test('a stopped download goes on with what is missing; what has arrived can be b
   assert.equal((await store.voices('books')).total, 2);
 });
 
-test('limits of the host are waited out, damaged files and changed sets are refused', async () => {
+test('limits of the host are waited out, a damaged index and changed sets are refused', async () => {
   const store = make();
   waits.length = 0;
   answer = (name, count) => (name === 'metadata.jsonl' && count === 1 ? [429, { ratelimit: '"resolvers";r=0;t=30' }] : name === 'audio/one.wav' && count === 1 ? [503] : null);
@@ -160,13 +162,11 @@ test('limits of the host are waited out, damaged files and changed sets are refu
   assert.deepEqual(waits.sort((a, b) => a - b), [1000, 31000]);
 
   await store.remove('books');
-  const good = blobs['audio/one.wav'];
-  blobs['audio/one.wav'] = Buffer.alloc(900, 9);
+  served = { 'metadata.jsonl': Buffer.from('{}') };
   store.download('books');
   await store.idle();
-  blobs['audio/one.wav'] = good;
-  assert.match((await stateOf(store)).error, /audio\/one\.wav arrived damaged/);
-  await assert.rejects(fs.stat(path.join(tmp, 'models/voices/books/audio/one.wav')));
+  assert.match((await stateOf(store)).error, /metadata\.jsonl arrived damaged/);
+  assert.equal((await stateOf(store)).ready, false);
 
   const other = createCollections({
     catalog: [{ id: 'books', format: 'librivox', folder: 'other', repo: 'me/books', revision: 'rev', digest: '0'.repeat(64), size: 1 }],
@@ -177,6 +177,63 @@ test('limits of the host are waited out, damaged files and changed sets are refu
   await other.idle();
   assert.match((await stateOf(other)).error, /differs/);
   assert.deepEqual(asked, []);
+});
+
+test('a file that is damaged at the host is left out, and the rest is downloaded', async () => {
+  const store = make();
+  served = { 'audio/one.wav': Buffer.alloc(900, 9) };
+  store.download('books');
+  await store.idle();
+  const st = await stateOf(store);
+  assert.deepEqual([st.ready, st.damaged, st.missingBytes, st.error], [true, 1, 0, null]);
+  assert.equal(asked.filter((n) => n === 'audio/one.wav').length, 2);
+  await assert.rejects(fs.stat(path.join(tmp, 'models/voices/books/audio/one.wav')));
+  assert.deepEqual((await store.voices('books')).items.map((v) => v.id), ['two']);
+
+  // Known after a restart too, and not asked for again.
+  asked = [];
+  const again = make();
+  assert.deepEqual([(await stateOf(again)).ready, (await stateOf(again)).damaged], [true, 1]);
+  assert.deepEqual((await again.voices('books')).items.map((v) => v.id), ['two']);
+  again.download('books');
+  await again.idle();
+  assert.deepEqual(asked, []);
+
+  // After a removal it is tried again.
+  await again.remove('books');
+  assert.equal((await stateOf(again)).damaged, 0);
+  served = {};
+  again.download('books');
+  await again.idle();
+  assert.deepEqual([(await stateOf(again)).damaged, (await again.voices('books')).total], [0, 2]);
+
+  // Damaged on the way once: the second answer counts.
+  await again.remove('books');
+  served = { 'audio/two.wav': Buffer.alloc(700, 9) };
+  answer = (name) => { if (name === 'audio/two.wav' && asked.filter((x) => x === name).length > 1) served = {}; };
+  asked = [];
+  again.download('books');
+  await again.idle();
+  assert.deepEqual([(await stateOf(again)).ready, (await stateOf(again)).damaged], [true, 0]);
+});
+
+test('many damaged files stop the download and are not taken for bad ones', async () => {
+  const names = Array.from({ length: 30 }, (_, i) => `RU_Male_a_n${i}.mp3`);
+  names.forEach((n, i) => { blobs[n] = Buffer.alloc(100 + i, i); served[n] = Buffer.from('<html>'); });
+  sets['me/many'] = names;
+  const store = createCollections({
+    catalog: [{ id: 'many', format: 'actors', folder: 'many', repo: 'me/many', revision: 'rev', digest: pinned('me/many'), size: sizeOf('me/many') }],
+    modelsDir: path.join(tmp, 'models'), dataDir: path.join(tmp, 'data'), host,
+  });
+  store.download('many');
+  await store.idle();
+  const st = await stateOf(store, 'many');
+  assert.match(st.error, /Many files arrived damaged/);
+  assert.deepEqual([st.ready, st.damaged, st.missingBytes], [false, 0, sizeOf('me/many')]);
+  served = {};
+  store.download('many');
+  await store.idle();
+  assert.deepEqual([(await stateOf(store, 'many')).ready, (await store.voices('many')).total], [true, 30]);
 });
 
 test('search words in any order; a part of a long clip ends at a pause', () => {

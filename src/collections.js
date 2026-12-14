@@ -5,7 +5,7 @@
 // path with its size and hash. The listing comes from Hugging Face, must match the digest, and is kept in the
 // service data directory; each file is then checked against it before it is put in place. So a file that is
 // there is whole, a stopped download goes on with the files that are missing, and the clips that have already
-// arrived can be browsed meanwhile.
+// arrived can be browsed meanwhile. A file that the host itself keeps damaged is left out, and the rest goes on.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -15,6 +15,10 @@ import { matcher, READERS } from './collection-readers.js';
 const PARALLEL = 8;
 const ATTEMPTS = 6;
 const REQUEST_MS = 120_000;
+// More damaged files than this mean trouble with the connection or the host, not with single files.
+const MAX_DAMAGED = 10;
+// The reader needs this file: without it there is nothing to browse.
+const INDEX = 'metadata.jsonl';
 const AUDIO_TYPES = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 
 export class CollectionError extends Error {
@@ -44,7 +48,7 @@ function hashOf(bytes, expected) {
  * directory; host: where the datasets are (tests use their own).
  */
 export function createCollections({ catalog = [], modelsDir, dataDir, host = 'https://huggingface.co', fetch = globalThis.fetch, wait = sleep }) {
-  const items = new Map(catalog.map((c) => [c.id, { ...c, dir: path.join(modelsDir, 'voices', c.folder), listing: null, missing: null, scanned: null, voices: null, error: null, job: null }]));
+  const items = new Map(catalog.map((c) => [c.id, { ...c, dir: path.join(modelsDir, 'voices', c.folder), listing: null, missing: null, damaged: new Set(), scanned: null, voices: null, error: null, job: null }]));
   // Several downloads would only share the same line and the same request limit: one at a time, in order.
   let chain = Promise.resolve();
 
@@ -62,10 +66,13 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
     c.scanned ??= (async () => {
       if (!c.listing) {
         const kept = await fs.readFile(listingFile(c), 'utf8').then(JSON.parse, () => null);
-        if (kept?.revision === c.revision && listingDigest(kept.files) === c.digest) c.listing = kept.files;
+        if (kept?.revision === c.revision && listingDigest(kept.files) === c.digest) {
+          c.listing = kept.files;
+          c.damaged = new Set(kept.damaged);
+        }
       }
       const there = new Set((await fs.readdir(c.dir, { recursive: true }).catch(() => [])).map((p) => p.split(path.sep).join('/')));
-      c.missing = new Map((c.listing ?? []).filter(([rel]) => !there.has(rel)).map((f) => [f[0], f]));
+      c.missing = new Map((c.listing ?? []).filter(([rel]) => !there.has(rel) && !c.damaged.has(rel)).map((f) => [f[0], f]));
     })();
     return c.scanned;
   }
@@ -74,6 +81,12 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
     c.scanned = null;
     c.voices = null;
     await scan(c);
+  }
+
+  // The listing, with the files that are left out because the host has them damaged.
+  async function keepListing(c) {
+    await fs.mkdir(path.dirname(listingFile(c)), { recursive: true });
+    await fs.writeFile(listingFile(c), JSON.stringify({ revision: c.revision, files: c.listing, damaged: [...c.damaged] }));
   }
 
   // A request that waits out the limits of the host and short failures of the network.
@@ -116,15 +129,23 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
     if (listingDigest(files) !== c.digest || !files.every(([rel]) => safeRel(rel))) {
       throw new CollectionError(502, 'checksum_mismatch', 'The collection differs from the one Voice was checked with');
     }
-    await fs.mkdir(path.dirname(listingFile(c)), { recursive: true });
-    await fs.writeFile(listingFile(c), JSON.stringify({ revision: c.revision, files }));
-    return files;
+    c.listing = files;
+    await keepListing(c);
   }
 
   async function fetchFile(c, [rel, size, hash], signal) {
     const url = `${host}/datasets/${c.repo}/resolve/${c.revision}/${rel.split('/').map(encodeURIComponent).join('/')}`;
-    const { bytes } = await request(c, url, signal);
-    if (bytes.length !== size || hashOf(bytes, hash) !== hash) throw new CollectionError(502, 'checksum_mismatch', `${rel} arrived damaged`);
+    const whole = (bytes) => bytes.length === size && hashOf(bytes, hash) === hash;
+    let { bytes } = await request(c, url, signal);
+    // Once more: the damage may have happened on the way.
+    if (!whole(bytes)) ({ bytes } = await request(c, url, signal));
+    if (!whole(bytes)) {
+      if (rel === INDEX) throw new CollectionError(502, 'checksum_mismatch', `${rel} arrived damaged`);
+      c.damaged.add(rel);
+      c.missing.delete(rel);
+      if (c.damaged.size > MAX_DAMAGED) throw new CollectionError(502, 'checksum_mismatch', 'Many files arrived damaged; try again later');
+      return;
+    }
     const dest = fileOf(c, rel);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.writeFile(`${dest}.part`, bytes);
@@ -139,7 +160,7 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
       if (job.stopped) return;
       job.started = true;
       await scan(c);
-      c.listing ??= await fetchListing(c, signal);
+      if (!c.listing) await fetchListing(c, signal);
       await rescan(c);
       const need = [...c.missing.values()].reduce((n, f) => n + f[1], 0);
       await fs.mkdir(c.dir, { recursive: true });
@@ -159,7 +180,12 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
           job.controller.abort();
         }
       }));
-      if (failure) throw failure;
+      if (c.damaged.size > MAX_DAMAGED) c.damaged.clear();
+      await keepListing(c);
+      if (failure) {
+        await rescan(c);
+        throw failure;
+      }
     } catch (err) {
       if (!job.stopped) c.error = String(err.message ?? err);
     } finally {
@@ -171,7 +197,7 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
     await scan(c);
     if (!c.listing) return [];
     c.voices ??= READERS[c.format]({
-      files: c.listing.map(([rel]) => rel).filter((rel) => !c.missing.has(rel)),
+      files: c.listing.map(([rel]) => rel).filter((rel) => !c.missing.has(rel) && !c.damaged.has(rel)),
       read: (rel) => fs.readFile(fileOf(c, rel), 'utf8'),
       collection: c,
     }).catch((err) => {
@@ -191,6 +217,7 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
           id: c.id, name: c.name, summary: c.summary, languages: c.languages, license: c.license, source: c.source, notice: c.notice ?? null, count: c.count, size: c.size, dir: c.dir,
           ready: Boolean(c.listing) && !c.missing.size,
           missingBytes,
+          damaged: c.damaged.size,
           download: c.job ? { waiting: !c.job.started, paused: Boolean(c.job.waiting) } : null,
           error: c.error,
         });
@@ -231,6 +258,9 @@ export function createCollections({ catalog = [], modelsDir, dataDir, host = 'ht
       }
       for (const dir of [...folders].sort((a, b) => b.length - a.length)) await fs.rmdir(dir).catch(() => {});
       c.error = null;
+      // The next download tries the damaged files again.
+      c.damaged.clear();
+      if (c.listing) await keepListing(c);
       await rescan(c);
     },
 
