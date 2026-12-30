@@ -147,7 +147,7 @@
       "license": "Apache-2.0, weights with OpenRAIL use restrictions",
       "source": "https://huggingface.co/matreek/mat-tts-v3",
       "dir": "silero-enhancer/14e1b435fe82",
-      "base": "https://voice.crealika.com/static/silero-enhancer/14e1b435fe82/",
+      "base": "https://huggingface.co/Crealika/Silero-Enhancer-ONNX/resolve/3172e1e216016cdbb20e16748b8de734002f53e8/",
       "files": [
         ["LICENSE", 6683, "985d94b9c81240dd6c5858f2289276b06ff624825e33ed572e4d14980a76b117"],
         ["THIRD_PARTY_NOTICES.md", 933, "6c2c1883b7c2c8fcf8920be492a14274ae81d01c895f3e69769d885f5b572d35"],
