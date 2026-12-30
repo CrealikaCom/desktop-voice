@@ -110,6 +110,7 @@
       "summary": "Russian speech, 29 voices. Fast on any computer.",
       "license": "MIT",
       "source": "https://github.com/snakers4/silero-models",
+      "enhancer": "silero-enhancer",
       "dir": "silero/5f0446273305",
       "base": "https://voice.crealika.com/static/silero/5f0446273305/",
       "files": [
@@ -135,6 +136,24 @@
         ["vendor/ort-wasm-simd-threaded.wasm", 11246032, "207d02be4591c156b0a98f024f3d58005b5b04c92274d759fb390338c63559ea"],
         ["vendor/ort.wasm.min.js", 49026, "e66568724f8848e57cc2a56e4bea3a5b86ce3ff81b2da11eac8ed7ab02b27bd4"],
         ["voices.json", 1714, "c8537142fcaf428bab60e3f1eb62beb187982be7a1083fbf7f067dd9befbc732"]
+      ]
+    },
+    {
+      "id": "silero-enhancer",
+      "name": "Sound enhancement for Silero",
+      "kind": "addon",
+      "runs": "onnx",
+      "summary": "Makes Silero sound cleaner. Made from parts of Mat-TTS v3.",
+      "license": "Apache-2.0, weights with OpenRAIL use restrictions",
+      "source": "https://huggingface.co/matreek/mat-tts-v3",
+      "dir": "silero-enhancer/14e1b435fe82",
+      "base": "https://voice.crealika.com/static/silero-enhancer/14e1b435fe82/",
+      "files": [
+        ["LICENSE", 6683, "985d94b9c81240dd6c5858f2289276b06ff624825e33ed572e4d14980a76b117"],
+        ["THIRD_PARTY_NOTICES.md", 933, "6c2c1883b7c2c8fcf8920be492a14274ae81d01c895f3e69769d885f5b572d35"],
+        ["licenses/vocos.txt", 1070, "23adeb0496b0d2143f59ce26a7fe414b9eae11907cfe7102a3959479c2c33d5c"],
+        ["model.onnx", 240930427, "14e1b435fe8276d0134c14767815934d53db5d81c35d34cb06fa433bc4e8f9b9"],
+        ["speakers.json", 139858, "01a772717d42db3b04d6c3d1fd451ece9781dcfaa36efea8a80c5a7219296a5c"]
       ]
     },
     {

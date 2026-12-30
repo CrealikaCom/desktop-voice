@@ -84,7 +84,10 @@ const audio = createAudioEngine({
 });
 setInterval(() => {
   if (runner.busy()) audioUsedAt = Date.now();
-  else if (Date.now() - audioUsedAt > AUDIO_IDLE_MS) releaseAudio();
+  else if (Date.now() - audioUsedAt > AUDIO_IDLE_MS) {
+    releaseAudio();
+    synth.releaseEnhancers().catch((err) => console.error(err));
+  }
 }, Math.min(15_000, AUDIO_IDLE_MS / 2)).unref();
 const customVoices = createCustomVoices({ dataDir: cfg.dataDir });
 const stressModels = createStressModels({ catalog, models });
@@ -94,12 +97,13 @@ const runner = createRunner({ synth, generations });
 const transcriber = createTranscriber({ acquire: acquire('whisper') });
 
 const modelById = (id) => catalog.models.find((m) => m.id === id);
+const isEnhancer = (id) => catalog.models.some((m) => m.enhancer === id);
 const AUDIO_MODELS = catalog.models.filter((m) => m.kind === 'tts' && m.runs === 'audio').map((m) => m.id);
 
 // The bundled models download by themselves; the runtime too, when the backend will need it.
 async function wantRuntime() {
   if (gpuWanted()) return true;
-  for (const id of AUDIO_MODELS) if (await models.ready(id)) return true;
+  for (const { id } of catalog.models) if ((AUDIO_MODELS.includes(id) || isEnhancer(id)) && (await models.ready(id))) return true;
   return false;
 }
 const wantsRuntime = () => models.has('onnxruntime');
@@ -109,7 +113,7 @@ function downloadBackend() {
   if (gpuWanted()) for (const m of catalog.models) if (m.gpuModel) models.download(m.gpuModel);
 }
 models.onReady(async (id) => {
-  if (AUDIO_MODELS.includes(id) && wantsRuntime()) models.download('onnxruntime');
+  if ((AUDIO_MODELS.includes(id) || isEnhancer(id)) && wantsRuntime()) models.download('onnxruntime');
   // The small adapter for stress marks comes along, so that marks work without the internet later.
   if (modelById(id)?.stress) models.download(modelById(id).stress.adapter);
 });
@@ -122,10 +126,11 @@ for (const g of await generations.interrupted()) {
   if (g.where === 'server') runner.start(g.id).catch(() => {});
 }
 
-// Where a generation with this model runs: 'server' or 'client' (the page).
-async function whereFor(id) {
+// Where a generation with this model runs: 'server' or 'client' (the page). The sound is enhanced on the
+// backend, before the pitch is changed, so an enhanced text is read there from the start.
+async function whereFor(id, enhanced) {
   const m = modelById(id);
-  if (m.runs === 'audio') return 'server';
+  if (m.runs === 'audio' || enhanced) return 'server';
   return gpuWanted() && (await runtime.ready()) ? 'server' : 'client';
 }
 
@@ -154,6 +159,7 @@ async function modelList() {
       nonCommercial: Boolean(m.nonCommercial),
       cloning: Boolean(m.cloning),
       controlTags: Boolean(m.controlTags),
+      enhancer: m.enhancer ?? null,
       source: m.source,
       dir: models.dirOf(m.id),
       ...byId.get(m.id),
@@ -350,6 +356,10 @@ async function route(req, res, url) {
   if (m && method === 'DELETE') {
     const item = modelById(m[1]);
     if (!item || item.bundled) return sendJson(res, 409, { error: 'bundled', message: 'This model comes with Voice' });
+    if (isEnhancer(m[1])) {
+      runner.needFree();
+      await synth.releaseEnhancers();
+    }
     await stressModels.remove(m[1]);
     await models.remove(m[1]);
     return sendJson(res, 200, await modelList());
@@ -442,10 +452,12 @@ async function route(req, res, url) {
     const voices = await synth.voices(model.id);
     const voice = voices.find((v) => v.id === body.voice);
     if (!voice) return sendJson(res, 400, { error: 'unknown_voice', message: 'Choose a voice' });
-    const where = await whereFor(model.id);
+    const enhanced = body.enhance === true;
+    if (enhanced && !(await synth.canEnhance(model.id))) return sendJson(res, 409, { error: 'not_ready', message: 'Sound enhancement is not downloaded yet' });
+    const where = await whereFor(model.id, enhanced);
     if (where === 'server') runner.needFree();
     const g = await generations.create({
-      text: body.text, model: model.id, modelName: model.name, voice: voice.id, voiceName: voice.name, speed: body.speed, pitch: body.pitch, where,
+      text: body.text, model: model.id, modelName: model.name, voice: voice.id, voiceName: voice.name, speed: body.speed, pitch: body.pitch, where, enhanced,
       controlTags: Boolean(model.controlTags),
     });
     if (where === 'server') runner.start(g.id).catch(() => {});

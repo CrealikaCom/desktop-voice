@@ -56,6 +56,13 @@ export function createRuntime({ models, id = 'onnxruntime' }) {
   };
 }
 
+/**
+ * A session option for models that take turns on the processor. By default the threads of each session keep
+ * spinning after a run, and so slow down the next model: Silero and its enhancer are several times faster
+ * without that.
+ */
+export const NO_SPINNING = Object.freeze({ session: { intra_op: { allow_spinning: '0' } } });
+
 /** Execution providers for a graphics card on this system, best first. */
 export function gpuProviders(ort, platform = process.platform) {
   const bundled = new Set((ort.listSupportedBackends?.() ?? []).filter((b) => b.bundled).map((b) => b.name));

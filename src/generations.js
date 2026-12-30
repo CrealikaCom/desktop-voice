@@ -31,6 +31,18 @@ export class GenerationError extends Error {
   }
 }
 
+// On Windows a file cannot be replaced while another program (an antivirus) reads it.
+async function replace(from, to) {
+  for (let left = 40; ; left--) {
+    try {
+      return await fs.rename(from, to);
+    } catch (err) {
+      if (!left || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      await new Promise((done) => setTimeout(done, 25));
+    }
+  }
+}
+
 const sentenceFile = (i) => `s${String(i + 1).padStart(5, '0')}.wav`;
 
 export function createGenerations({ dataDir, outputDir, now = () => new Date() }) {
@@ -40,10 +52,23 @@ export function createGenerations({ dataDir, outputDir, now = () => new Date() }
     return path.join(root, id);
   };
   const metaFile = (id) => path.join(dirOf(id), 'generation.json');
-  // Writes of one generation's file go one after another.
+  // Reads and writes of one generation's file go one after another: the page asks for the progress while it
+  // is being saved, and Windows does not replace a file that is open.
   const locks = new Map();
+  async function inTurn(id, fn) {
+    const prev = locks.get(id) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    locks.set(id, next);
+    try {
+      return await next;
+    } finally {
+      if (locks.get(id) === next) locks.delete(id);
+    }
+  }
 
-  async function read(id) {
+  const read = (id) => inTurn(id, () => load(id));
+
+  async function load(id) {
     try {
       return JSON.parse(await fs.readFile(metaFile(id), 'utf8'));
     } catch (err) {
@@ -56,23 +81,16 @@ export function createGenerations({ dataDir, outputDir, now = () => new Date() }
     const file = metaFile(g.id);
     const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(g, null, 2));
-    await fs.rename(tmp, file);
+    await replace(tmp, file);
     return g;
   }
 
-  async function update(id, change) {
-    const prev = locks.get(id) ?? Promise.resolve();
-    const next = prev.catch(() => {}).then(async () => {
-      const g = await read(id);
+  function update(id, change) {
+    return inTurn(id, async () => {
+      const g = await load(id);
       change(g);
       return write(g);
     });
-    locks.set(id, next);
-    try {
-      return await next;
-    } finally {
-      if (locks.get(id) === next) locks.delete(id);
-    }
   }
 
   // Joins the sentence files into the full WAV: a pause between sentences, a longer one between paragraphs.
@@ -116,9 +134,10 @@ export function createGenerations({ dataDir, outputDir, now = () => new Date() }
 
     /**
      * New generation from the form; sentences are cut here, for both the page and the backend.
+     * enhanced: the sound is enhanced after synthesis (enhancer.js).
      * controlTags: the model understands <|...|> tags; for the others they are left out of the sentences.
      */
-    async create({ text, model, modelName, voice, voiceName, speed, pitch, where, rate = 24000, controlTags = false }) {
+    async create({ text, model, modelName, voice, voiceName, speed, pitch, where, rate = 24000, controlTags = false, enhanced = false }) {
       const clean = String(text ?? '').trim();
       if (!clean) throw new GenerationError(400, 'empty', 'Type or paste the text to read');
       if (clean.length > LIMITS.textChars) throw new GenerationError(400, 'too_long', `The text is longer than ${LIMITS.textChars.toLocaleString('en')} characters`);
@@ -134,6 +153,7 @@ export function createGenerations({ dataDir, outputDir, now = () => new Date() }
         text: clean,
         model, modelName, voice, voiceName,
         ...voiceSettings({ speed, pitch }),
+        enhanced,
         where,
         rate,
         status: 'synthesizing',
@@ -257,7 +277,7 @@ export function createRunner({ synth, generations, onError = console.error }) {
 
   async function run(id, signal) {
     const g = await generations.get(id);
-    const engine = await synth.engine(g.model, { stress: hasStress(g.text), signal, onMake: () => { current.making = true; } });
+    const engine = await synth.engine(g.model, { stress: hasStress(g.text), signal, enhance: Boolean(g.enhanced), onMake: () => { current.making = true; } });
     if (current?.id === id) current.making = false;
     const tuning = engine.tuning?.(g.voice) ?? { speed: 1, pitch: 0 };
     for (let i = 0; i < g.sentences.length; i++) {

@@ -53,6 +53,20 @@
         <p id="model-note" class="voice-hint muted"></p>
         <p id="stress-note" class="voice-hint" hidden></p>
 
+        <div id="enhance" class="voice-enhance" hidden>
+          <label class="voice-check"><input id="enhance-on" type="checkbox"> <span>Enhance the sound</span></label>
+          <p id="enhance-note" class="voice-hint muted"></p>
+          <div id="enhance-terms" class="voice-terms" role="group" aria-label="Sound enhancement" hidden>
+            <p>Enhancement makes Silero sound cleaner, less like a radio. The timbre of some voices changes a little, and reading takes longer. It needs to be downloaded once: <span id="enhance-size"></span>.</p>
+            <p>It is made from parts of <a href="https://huggingface.co/matreek/mat-tts-v3" target="_blank" rel="noopener">Mat-TTS v3</a> (Apache-2.0, weights with OpenRAIL use restrictions). By downloading it you agree not to use it to imitate a person's voice without their consent, for fraud, disinformation or harassment, or for anything unlawful.</p>
+            <p id="enhance-error" class="voice-error" role="alert"></p>
+            <div class="voice-row">
+              <button id="enhance-download" class="cr-button cr-button-primary" type="button">Agree and download</button>
+              <button id="enhance-cancel" class="cr-button" type="button">Not now</button>
+            </div>
+          </div>
+        </div>
+
         <div id="speed-slot"></div>
         <div id="pitch-slot"></div>
         <button id="settings-reset" class="voice-link" type="button">Normal speed and pitch</button>

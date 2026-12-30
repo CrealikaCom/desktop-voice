@@ -20,4 +20,5 @@ licensed under the Apache License. See TRADEMARKS.md.
 
 The speech and transcription models and ONNX Runtime are not part of this
 repository. The service downloads them on request; each keeps its own license
-(see README.md). Higgs Audio v3 is licensed for research and non-commercial use only.
+(see README.md). Higgs Audio v3 is licensed for research and non-commercial use only. The sound
+enhancement for Silero is made from parts of Mat-TTS v3, whose weights have use restrictions.

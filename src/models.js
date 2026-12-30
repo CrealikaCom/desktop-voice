@@ -67,6 +67,10 @@ export function validateCatalog(catalog) {
     if (!stress) continue;
     if (!ids.has(stress.adapter) || !safeRel(stress.file) || !(stress.size > 0) || !/^[0-9a-f]{64}$/.test(stress.sha256 ?? '')) throw new Error(`models: ${id} has a damaged stress entry`);
   }
+  // The item that enhances the sound of a model (enhancer.js).
+  for (const { id, enhancer } of catalog.models) {
+    if (enhancer !== undefined && !ids.has(enhancer)) throw new Error(`models: ${id} has an unknown enhancer`);
+  }
   if (catalog.runtime) validateItem(catalog.runtime, 'runtime');
   return catalog;
 }

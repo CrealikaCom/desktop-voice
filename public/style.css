@@ -40,6 +40,9 @@ body { margin: 0; color: var(--cr-text); font: 400 15px/1.5 var(--cr-font); }
 .voice-hint:empty, .voice-error:empty, .voice-status:empty { display: none; }
 .voice-hint.is-error, .voice-error { color: var(--cr-danger); }
 .voice-small { font-size: 13px; }
+.voice-enhance { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.voice-enhance p { margin: 0; }
+.voice-terms { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--cr-radius-control); background: var(--cr-surface-sunken); font-size: 13px; }
 .voice-link {
   align-self: flex-start;
   padding: 0;

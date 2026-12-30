@@ -14,6 +14,7 @@ import { cyrillicRatio } from '../public/text/sentences.js';
 import { normalizeStress, stripStress } from '../public/text/stress.js';
 import { mapOutsideTags } from '../public/text/tags.js';
 import { QWEN_LANGUAGES } from './audiocpp.js';
+import { createEnhancer } from './enhancer.js';
 import { createKokoro, createSilero, SAMPLE_RATE } from './onnx-engines.js';
 import { gpuProviders } from './runtime.js';
 
@@ -93,6 +94,22 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
     return cache.get(key);
   }
 
+  // The add-on that enhances the sound of a model (`enhancer` in the catalog); it needs the runtime too.
+  async function canEnhance(id) {
+    const { enhancer } = model(id);
+    return Boolean(enhancer) && (await models.ready(enhancer)) && runtime.ready();
+  }
+  async function enhancerOf(id) {
+    if (!(await canEnhance(id))) throw new SynthError('not_ready', 'Sound enhancement is not downloaded yet');
+    const key = `enhancer:${model(id).enhancer}`;
+    if (!cache.has(key)) {
+      const p = createEnhancer({ ort: (ort ??= await runtime.load()), dir: models.dirOf(model(id).enhancer) });
+      cache.set(key, p);
+      p.catch(() => cache.delete(key));
+    }
+    return cache.get(key);
+  }
+
   // Russian text gets stress marks on homographs (U+0301) next to the ones it has, the rest as is.
   async function homographs(source) {
     const text = await mapOutsideTags(source, normalizeStress);
@@ -126,6 +143,16 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
 
   return {
     languageOf,
+    canEnhance,
+
+    /** Frees the memory of the enhancers; not while a text is being read. */
+    async releaseEnhancers() {
+      for (const [key, p] of [...cache]) {
+        if (!key.startsWith('enhancer:')) continue;
+        cache.delete(key);
+        await (await p.catch(() => null))?.release();
+      }
+    },
 
     /** Voices of a model: [{id, name, gender, language?, custom?}]; the user's own ones come last. */
     async voices(id) {
@@ -146,18 +173,21 @@ export function createSynth({ catalog, models, runtime, audio, prefersGpu, higgs
     /**
      * stress: the text has stress marks. Qwen3-TTS then reads all of it with the variant of the model that
      * follows them, made on the first use (onMake is called); signal stops that. trial: see clonedVoices().
+     * enhance: the speech also goes through the enhancer of the model.
      */
-    async engine(id, { stress = false, signal: stop, onMake, trial } = {}) {
+    async engine(id, { stress = false, signal: stop, onMake, trial, enhance = false } = {}) {
       const m = model(id);
       await needReady(id);
       if (id === 'silero' || id === 'kokoro') {
         const gpu = await prefersGpu();
         const e = id === 'silero' ? await silero(gpu) : await kokoro();
+        const enhancer = enhance ? await enhancerOf(id) : null;
         return {
           nativeSpeed: true,
           prepare: (text, voice) => e.prepare(text, voice),
-          async synthesize(prepared, voice, { speed = 1 } = {}) {
-            return { rate: SAMPLE_RATE, samples: await e.synthesize(prepared, voice, { speed }) };
+          async synthesize(prepared, voice, { speed = 1 } = {}, { signal } = {}) {
+            const samples = await e.synthesize(prepared, voice, { speed });
+            return { rate: SAMPLE_RATE, samples: enhancer ? await enhancer.enhance(samples, voice, { signal }) : samples };
           },
         };
       }
