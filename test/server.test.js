@@ -23,6 +23,7 @@ const blobs = {
   'ggml-tiny.bin': Buffer.alloc(1500, 9),
   'base.gguf': gguf,
   'adapter.safetensors': adapter(),
+  'plus.onnx': Buffer.alloc(1200, 3),
 };
 
 let tmp, fakes, host, child, base, cookie;
@@ -101,7 +102,8 @@ before(async () => {
   const file = (name) => [name, blobs[name].length, sha(blobs[name])];
   const catalog = {
     models: [
-      { id: 'silero', name: 'Silero', kind: 'tts', bundled: true, runs: 'onnx', languages: ['ru'], summary: 's', license: 'MIT', source: 'https://example.com/', dir: 'silero/t', base: `${fakesUrl}/files/`, files: [file('voices.json')] },
+      { id: 'silero', name: 'Silero', kind: 'tts', bundled: true, runs: 'onnx', languages: ['ru'], summary: 's', license: 'MIT', source: 'https://example.com/', dir: 'silero/t', base: `${fakesUrl}/files/`, files: [file('voices.json')], enhancer: 'plus' },
+      { id: 'plus', kind: 'addon', runs: 'onnx', license: 'Apache-2.0', source: 'https://example.com/', dir: 'plus', base: `${fakesUrl}/files/`, files: [file('plus.onnx')] },
       {
         id: 'qwen3-tts', name: 'Qwen3-TTS', kind: 'tts', runs: 'audio', languages: ['ru', 'en'], summary: 'q', license: 'Apache-2.0', source: 'https://example.com/',
         dir: 'audio/Qwen', base: `${fakesUrl}/files/`, files: [file('model.bin')], voices: [{ id: 'ryan', name: 'Ryan', gender: 'male' }],
@@ -263,6 +265,23 @@ test('page path: sentences come from the page and are joined with pauses', async
   assert.equal(part.status, 206);
   assert.equal((await part.arrayBuffer()).byteLength, 44);
   assert.equal((await call(`/api/generations/${g.id}`)).body.generation.sentences[2].prepared, 'p2');
+});
+
+test('the enhancer is downloaded on request and can be removed; without it nothing is enhanced', async () => {
+  const find = async (id) => (await call('/api/state')).body.models.find((m) => m.id === id);
+  assert.equal((await find('silero')).enhancer, 'plus');
+  assert.equal((await find('qwen3-tts')).enhancer, null);
+  assert.equal((await find('plus')).ready, false);
+  const total = (await call('/api/generations')).body.total;
+  const ask = () => call('/api/generations', { method: 'POST', json: { text: 'One.', model: 'silero', voice: 'ru_aigul', enhance: true } });
+  assert.equal((await ask()).status, 409);
+  await call('/api/models/plus/download', { method: 'POST' });
+  await until(async () => (await find('plus')).ready);
+  // It also needs ONNX Runtime, which this catalog does not have.
+  assert.equal((await ask()).status, 409);
+  assert.equal((await call('/api/generations')).body.total, total);
+  assert.equal((await call('/api/models/plus', { method: 'DELETE' })).status, 200);
+  assert.equal((await find('plus')).ready, false);
 });
 
 test('backend path: Qwen3-TTS on audio.cpp with the preset voice and the language', async () => {

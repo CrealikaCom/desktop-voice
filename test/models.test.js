@@ -113,6 +113,14 @@ test('a file put in place by hand is hashed instead of downloaded; a .part file 
   assert.equal(rangeRequests, before + 1);
 });
 
+test('an enhancer of a model must be in the catalog', () => {
+  const c = catalog();
+  c.models[0].enhancer = 'two';
+  assert.ok(validateCatalog(c));
+  c.models[0].enhancer = 'three';
+  assert.throws(() => validateCatalog(c), /enhancer/);
+});
+
 test('a wrong checksum is an error and the file is not used', async () => {
   const dir = path.join(tmp, 'c');
   const c = catalog();

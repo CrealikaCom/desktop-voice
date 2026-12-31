@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createEnglishG2P } from '../public/engines/misaki/index.js';
+import { NO_SPINNING } from './runtime.js';
 
 export const SAMPLE_RATE = 24000;
 const SILERO_MODELS = ['predictor', 'acoustic', 'vocoder', 'bert'];
@@ -35,7 +36,7 @@ export async function createSilero({ ort, dir, providers = ['cpu'] }) {
   const sessions = {};
   for (const m of SILERO_MODELS) {
     // The stress BERT is small and runs on the CPU; the speech graphs use the given providers.
-    sessions[m] = await ort.InferenceSession.create(path.join(dir, 'models', `${m}.onnx`), sessionOptions(m === 'bert' ? ['cpu'] : providers));
+    sessions[m] = await ort.InferenceSession.create(path.join(dir, 'models', `${m}.onnx`), { ...sessionOptions(m === 'bert' ? ['cpu'] : providers), extra: NO_SPINNING });
   }
   const json = async (rel) => JSON.parse(await fs.readFile(path.join(dir, rel), 'utf8'));
   const stressMeta = await json('models/stress.json');

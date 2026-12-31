@@ -47,6 +47,23 @@ and time, so files are not hashed again on every start.
 - **Qwen3-TTS and Higgs** always run on the backend, on the shared audio.cpp engine, one engine instance
   per model file.
 
+### Sound enhancement for Silero
+
+Silero speech has a slight radio-like sound. With "Enhance the sound" checked, each sentence also goes
+through the codec, the decoder and the vocoder of [Mat-TTS v3](https://huggingface.co/matreek/mat-tts-v3),
+joined into one ONNX graph (`src/enhancer.js`). The words, the timing and the melody stay; the timbre of
+some voices changes a little. It is off by default and is downloaded when it is first turned on: 241 MB, and
+ONNX Runtime (115 MB) when the computer does not have it yet.
+
+An enhanced text is read on the backend also without a graphics card, and the enhancement itself always runs
+on the processor: about 0.17 s for a second of speech on an Intel Core i5-13400, and 0.25 s for a very short
+sentence. The model leaves the memory a
+few minutes after the last text.
+
+The code of Mat-TTS is under Apache-2.0; its weights also have responsible-use restrictions (OpenRAIL): not
+for imitating a voice without consent, fraud, disinformation, harassment or anything unlawful. The page shows
+them before the download.
+
 ### Text, stress, speed and pitch
 
 Text is split into paragraphs (blocks between empty lines) and sentences of at most 300 characters. The
@@ -148,7 +165,7 @@ TXT or SRT subtitles, or read aloud.
 ```
 window (page) ── Web Workers: Silero, Kokoro (ONNX Runtime Web), speed and pitch
    │ /api/...
-backend (server.js) ── onnxruntime-node: Silero, Kokoro
+backend (server.js) ── onnxruntime-node: Silero, Kokoro, sound enhancement
    ├─ host API: session, preferences, engines (audio.cpp, whisper.cpp)
    ├─ <home>/data/voice/generations/<id>/  one WAV per sentence + generation.json
    ├─ <home>/data/voice/voices/<id>/       a custom voice: recording, reference, demo + voice.json
@@ -172,6 +189,7 @@ src/stress-models.js    the variant of Qwen3-TTS that follows stress marks, made
 src/runtime.js          onnxruntime-node: unpacking and loading, graphics card providers
 src/gpu.js              is there a real graphics card
 src/onnx-engines.js     Silero and Kokoro on onnxruntime-node
+src/enhancer.js         sound enhancement for Silero
 src/audiocpp.js         Qwen3-TTS and Higgs on the audio.cpp engine
 src/custom-voices.js    custom voices: the recording, the reference the model hears, the demo
 src/synth.js            one interface for the speech models, voices, stress for the GGUF models

@@ -4,6 +4,7 @@
 import { applyTheme, createBusy, createDropzone, createSlider, mountAppHeader, showToast } from '/crealika-ui-core/crealika-ui.js';
 import { runInPage, toWav16k } from '/engines/client.js';
 import { attachTagSuggestions, createTagPalette } from '/tags-input.js';
+import { createEnhance } from '/enhance.js';
 import { createStressButton } from '/stress-input.js';
 import { hasStress } from '/text/stress.js';
 import { createCollections } from '/collections.js';
@@ -144,7 +145,7 @@ setInterval(() => {
 // ---- Synthesis: the form ----
 
 const SETTINGS_KEY = 'voice.form';
-const form = { model: 'silero', voices: {}, speed: 1, pitch: 0 };
+const form = { model: 'silero', voices: {}, speed: 1, pitch: 0, enhance: false };
 try {
   Object.assign(form, JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}'));
 } catch {
@@ -181,6 +182,18 @@ $('settings-reset').addEventListener('click', () => {
   form.speed = 1;
   form.pitch = 0;
   saveForm();
+});
+
+const enhance = createEnhance({
+  $, api, size, refresh,
+  state: () => state,
+  model: () => modelById(form.model),
+  isOn: () => form.enhance,
+  setOn(on) {
+    form.enhance = on;
+    saveForm();
+    renderForm();
+  },
 });
 
 const voiceCache = new Map();
@@ -239,6 +252,7 @@ function whereText(m) {
     const accel = state.engines.audio?.accel;
     return `Runs on the audio.cpp engine${accel ? ` (${accel === 'cpu' ? 'processor' : accel})` : ''}.`;
   }
+  if (m.enhancer && enhance.active()) return state.backendSynthesis ? 'Runs on the graphics card, the enhancement on the processor.' : 'Runs in the background, on the processor.';
   if (state.backendSynthesis) return m.id === 'silero' ? 'Runs on the graphics card.' : 'Runs in the background, full precision.';
   if (state.settings.runOn !== 'window' && state.gpu.real && !state.runtime?.ready) return 'Runs in this window until the graphics card support is downloaded (Models tab).';
   return 'Runs in this window, on the processor.';
@@ -271,6 +285,7 @@ function renderForm() {
   $('text-tags').hidden = !m?.controlTags;
   $('text-stress').hidden = !m?.languages.some((l) => l === 'ru' || l === 'multi');
   renderStressNote();
+  enhance.render();
   $('where').textContent = whereText(m);
   $('speak').disabled = Boolean(!m?.ready || (m && engineMissing(m)) || needsVoice || current?.running);
   updateCount();
@@ -364,6 +379,7 @@ function stopBusy() {
 function meta(g) {
   const bits = [g.modelName, g.voiceName];
   if (g.speed !== 1) bits.push(`speed ×${g.speed}`);
+  if (g.enhanced) bits.push('enhanced');
   if (g.pitch) bits.push(`pitch ${g.pitch > 0 ? '+' : '−'}${Math.abs(g.pitch)}`);
   if (g.status === 'done') bits.push(clock(g.duration));
   bits.push(when(g.createdAt));
@@ -471,7 +487,7 @@ $('form').addEventListener('submit', async (e) => {
   try {
     const { generation } = await api('/api/generations', {
       method: 'POST',
-      body: { text, model: form.model, voice: $('voice').value, speed: form.speed, pitch: form.pitch },
+      body: { text, model: form.model, voice: $('voice').value, speed: form.speed, pitch: form.pitch, enhance: Boolean(modelById(form.model)?.enhancer) && enhance.active() },
     });
     history.dirty = true;
     await start(generation);
@@ -523,6 +539,7 @@ async function openGeneration(id) {
   if (modelById(g.model)?.ready) {
     form.model = g.model;
     form.voices[g.model] = g.voice;
+    if (modelById(g.model).enhancer) form.enhance = Boolean(g.enhanced);
     lastModels = '';
   }
   speedSlider.setValue(g.speed);
@@ -653,6 +670,19 @@ function modelCard(m) {
   if (missing) notes.push(missing);
   if (m.runs === 'whisper' && !state.engines.whisper?.installed) notes.push('Install the whisper.cpp engine in Crealika Desktop, Engines, to use this model.');
   if (m.nonCommercial) notes.push('Non-commercial use only.');
+  const extra = m.enhancer ? modelById(m.enhancer) : null;
+  const removeExtra = extra?.ready ? el('button', { className: 'voice-link', type: 'button', textContent: 'Remove enhancement' }) : null;
+  removeExtra?.addEventListener('click', async () => {
+    if (!confirm(`Remove the sound enhancement (${size(extra.size)}) from this computer? You can download it again later.`)) return;
+    try {
+      await api(`/api/models/${extra.id}`, { method: 'DELETE' });
+      form.enhance = false;
+      saveForm();
+      await refresh();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
   const track = st.share !== null ? el('div', { className: 'cr-busy-track' }, el('div', { className: 'cr-busy-bar', style: `width: ${Math.round(st.share * 100)}%` })) : null;
   return el('li', { className: 'voice-panel voice-model' },
     el('div', { className: 'voice-model-head' },
@@ -664,6 +694,10 @@ function modelCard(m) {
     m.stress ? el('p', { className: 'muted voice-small' },
       'Russian stress marks: ', el('a', { href: m.stress.source, target: '_blank', rel: 'noopener', textContent: 'adapter' }),
       ` (${m.stress.license}), ${m.stress.made ? `ready, ${size(m.stress.size)} on the disk` : `takes ${size(m.stress.size)} more from the first text with marks`}.`) : null,
+    extra ? el('p', { className: 'muted voice-small' },
+      'Sound enhancement: ', el('a', { href: extra.source, target: '_blank', rel: 'noopener', textContent: 'Mat-TTS v3' }),
+      ` (${extra.license}), ${extra.ready ? `ready, ${size(extra.size)} on the disk` : `${size(extra.size)}, turned on under the voice on the Synthesis tab`}.`) : null,
+    removeExtra,
     notes.length ? el('p', { className: 'voice-hint', textContent: notes.join(' ') }) : null,
     el('p', { className: `voice-hint${st.error ? ' is-error' : ' muted'}`, textContent: st.text }),
     track,
